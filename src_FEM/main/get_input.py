@@ -87,10 +87,11 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
 
 ###############################################################################
 # Sorting the contact input into the struct contact_param.
-# contactparameter=[penalty,slave_nodes,rigid_type,...] with
+# contactparameter=[penalty,slave_nodes,type,...] with
 #   penalty    : penalty parameter eps
 #   slave_nodes: list of node numbers (starting at 1) which can get in contact
-#   rigid_type : type of rigid body, followed by its geometry:
+#   type       : contact type (rigid body or node-to-segment), followed by
+#                its geometry:
 #
 #   'plane' : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #       X_R    : point on the rigid surface (reference configuration)
@@ -105,6 +106,13 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
 #       half   : optional direction vector d: only the half circle with
 #                (x-center).d>=0 is a contact surface (None: full circle)
 #
+#   'nts'   : [penalty,slave_nodes,'nts',master_segments]
+#       node-to-segment contact between deformable bodies (only 2d)
+#       master_segments: list of node pairs [n1,n2] (node numbers starting
+#                at 1) describing the master surface, ordered counter
+#                clockwise around the master body (outward normal on the
+#                right hand side of n1 -->> n2)
+#
 # If no contact is defined (contactparameter=None), None is returned.
 ###############################################################################
 
@@ -116,14 +124,14 @@ def input_contact(ndm,nnp,contactparameter):
     contact=contact_param()
     contact.penalty=float(contactparameter[0])
     contact.slave_nodes=[int(nn) for nn in contactparameter[1]]
-    contact.rigid_type=contactparameter[2]
+    contact.type=contactparameter[2]
 
-    if contact.rigid_type=='plane':
+    if contact.type=='plane':
         contact.X_R=np.array(contactparameter[3],dtype=float).reshape(ndm)
         normal=np.array(contactparameter[4],dtype=float).reshape(ndm)
         contact.normal=normal/np.linalg.norm(normal)
         contact.u_R=np.array(contactparameter[5],dtype=float).reshape(ndm)
-    elif contact.rigid_type=='circle':
+    elif contact.type=='circle':
         if ndm<2:
             sys.exit('Error: rigid circle requires ndm>=2')
         contact.X_R=np.array(contactparameter[3],dtype=float).reshape(ndm)
@@ -137,8 +145,18 @@ def input_contact(ndm,nnp,contactparameter):
             contact.half=half/np.linalg.norm(half)
         if contact.radius<=0.0:
             sys.exit('Error: radius of rigid circle has to be positive')
+    elif contact.type=='nts':
+        if ndm!=2:
+            sys.exit('Error: node-to-segment contact only implemented in 2d')
+        contact.master_segments=[[int(nn) for nn in seg]
+                                 for seg in contactparameter[3]]
+        for seg in contact.master_segments:
+            for nn in seg:
+                if nn<1 or nn>nnp:
+                    sys.exit('Error: master node %i does not exist' %nn)
+        contact.segment=np.zeros(len(contact.slave_nodes),dtype=int)
     else:
-        sys.exit('Error: rigid body type %s not defined' %contact.rigid_type)
+        sys.exit('Error: contact type %s not defined' %contact.type)
 
     if contact.penalty<=0.0:
         sys.exit('Error: penalty parameter has to be positive')

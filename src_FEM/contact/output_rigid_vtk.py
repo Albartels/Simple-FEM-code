@@ -15,6 +15,10 @@ import vtk
 
 def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor):
 
+    # only for rigid bodies (node-to-segment: both bodies are deformable)
+    if contact.type not in ['plane','circle']:
+        return 0
+
     # current position of rigid body reference point (always 3d for vtk)
     X_R=np.zeros(3)
     X_R[:ndm]=contact.X_R+contact.u_R*load_factor
@@ -34,7 +38,7 @@ def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor):
         polydata.SetVerts(vert)
 
     elif ndm==2:
-        if contact.rigid_type=='plane':
+        if contact.type=='plane':
             # line along tangent t=(-n2,n1)
             t=np.array([-contact.normal[1],contact.normal[0],0.0])
             pts=[X_R-0.75*size*t,X_R+0.75*size*t]
@@ -63,7 +67,7 @@ def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor):
         polydata.SetLines(lines)
 
     else:
-        if contact.rigid_type=='plane':
+        if contact.type=='plane':
             source=vtk.vtkPlaneSource()
             n=contact.normal
             # two in-plane directions

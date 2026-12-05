@@ -14,7 +14,7 @@
 #     f_A = -eps * g_A * n_A                            if g_A < 0
 # and the contact stiffness K_AA = -d f_A / d u_A.
 #
-# Implemented rigid bodies (contact.rigid_type):
+# Implemented rigid bodies (contact.type):
 #
 # 'plane'  (1d: point, 2d: line, 3d: plane): point X_R, constant normal n
 #     g = (x - X_R) . n
@@ -44,12 +44,12 @@ def rigid_gap_normal(ndm,x,contact,load_factor):
     # current position of the rigid body reference point
     X_R=contact.X_R+contact.u_R*load_factor
 
-    if contact.rigid_type=='plane':
+    if contact.type=='plane':
         n=contact.normal
         g=np.dot(x-X_R,n)
         return (g,n,None,True)
 
-    elif contact.rigid_type=='circle':
+    elif contact.type=='circle':
         r=x-X_R
         d=np.linalg.norm(r)
         if d<1.0e-12*contact.radius:

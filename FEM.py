@@ -25,6 +25,7 @@ from src_FEM.main.assembly import *
 from src_FEM.main.solve import *
 from src_FEM.main.output_vtk import *
 from src_FEM.contact.penalty_contact_rigid import *
+from src_FEM.contact.penalty_contact_nts import *
 from src_FEM.contact.output_rigid_vtk import *
 
 # boundary value problems
@@ -34,6 +35,7 @@ from examples.input_beam import *
 from examples.input_contact_truss import *
 from examples.input_contact_block_2d import *
 from examples.input_contact_indenter_2d import *
+from examples.input_contact_nts_2d import *
 
 
 ###############################################################################
@@ -85,6 +87,14 @@ contactparameter=None
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
 #    solveparameter,contactparameter]=input_contact_indenter_2d()
+
+# example 7: 2d elastic block pressed onto an elastic foundation:
+# node-to-segment penalty contact between two deformable bodies
+# (non-matching meshes), 4-noded linear elements (plane strain)
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,contactparameter]=input_contact_nts_2d()
 
 ###############################################################################
 # end of defining input
@@ -167,11 +177,16 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
         assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                  fvol,fdyn,fint,K)
 
-        # penalty contact with rigid body: contact forces and stiffness
+        # penalty contact: contact forces and stiffness
         fcont=np.zeros(nnp*ndf)
         if contact is not None:
-            contact_rigid(ndm,ndf,nnp,X1,u,contact,
-                          scale_factor(loadcurve, tot_time),fcont,K)
+            if contact.type=='nts':
+                # node-to-segment contact between deformable bodies
+                contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K)
+            else:
+                # contact with rigid body
+                contact_rigid(ndm,ndf,nnp,X1,u,contact,
+                              scale_factor(loadcurve, tot_time),fcont,K)
         
         e_assembly_time=time.time()                
         #######################################################################
@@ -286,7 +301,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
     print('\n')
     if contact is not None:
         print('*'*72)
-        print('*'*3+' C O N T A C T  (penalty, rigid body)')
+        print('*'*3+' C O N T A C T  (penalty, type: %s)' %contact.type)
         print('*'*72)
         output_text='  Node          Gap'
         for ii in range(ndm):
