@@ -13,11 +13,18 @@ The following Finite Element code is written in Python. For execution of the pro
 In the main file FEM.py three boundary value problems can be tested. A 1D truss, a 2D plane strain example of a L-shape (3 elements) and a 3D beam, which is clamped on one side. Of course, it is possible to generate own boundary value problems. Only the input convention (see examples) should be guaranteed, such that the code runs successfully. 
 
 
-### Penalty contact with a rigid body (first step)
-Frictionless node-to-rigid-surface contact is implemented with the penalty method in `src_FEM/contact/penalty_contact_rigid.py`. The rigid body is described by a rigid plane (1d: point, 2d: line, 3d: plane) given by a point `X_R`, its outward normal `n` (pointing towards the deformable body) and a translation `u_R`, which is scaled by the load curve. For every slave node the normal gap `g = (X + u - X_R - u_R) . n` is evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the contact stiffness `eps * n x n` to the tangent matrix.
+### Penalty contact with a rigid body
+Frictionless node-to-rigid-surface contact is implemented with the penalty method in `src_FEM/contact/penalty_contact_rigid.py`. For every slave node the normal gap `g` and the outward normal `n` of the rigid body are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The rigid body is translated by `u_R`, which is scaled by the load curve. Available rigid bodies:
+* `'plane'` (1d: point, 2d: line, 3d: plane): point `X_R` and outward normal `n`, gap `g = (x - X_R) . n`
+* `'circle'` (2d: circle, 3d: sphere): center `c` and radius `R`, gap `g = |x - c| - R`; optionally only a half circle is used as contact surface
 
-Contact is activated by returning an additional `contactparameter=[penalty,slave_nodes,X_R,normal,u_R]` from the input function (default: `contactparameter=None`, i.e. no contact). Two examples are provided in `FEM.py`:
+Contact is activated by returning an additional `contactparameter` from the input function (default: `contactparameter=None`, i.e. no contact):
+* `[penalty,slave_nodes,'plane',X_R,normal,u_R]`
+* `[penalty,slave_nodes,'circle',center,radius,u_R,half]`
+
+Three examples are provided in `FEM.py`:
 * `input_contact_truss()`: 1D truss pressed against a rigid wall (analytical solution in the file header)
 * `input_contact_block_2d()`: 2D plane strain block pushed by a moving rigid plane
+* `input_contact_indenter_2d()`: rigid half circle pressed into an elastic rectangular block (2D plane strain)
 
-The contact forces are written to the terminal and to the .vtu output (`F_contact`).
+The contact forces are written to the terminal and to the .vtu output (`F_contact`). The rigid body is written in its current position to `<name>rigid_<step>.vtp`, which can be loaded together with the .vtu files in Paraview.

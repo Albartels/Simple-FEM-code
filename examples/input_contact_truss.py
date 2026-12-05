@@ -13,8 +13,9 @@
 #   F*L/EA >  g0 :  u_end = (F+eps*g0)/(EA/L+eps)         (penalty contact)
 #   for eps -->> infinity u_end -->> g0 (exact constraint)
 #
-# Input is identical to the other examples, additionally:
-# contactparameter=[penalty,slave_nodes,X_R,normal,u_R]
+# Input is identical to the other examples, additionally (see also
+# input_contact() in src_FEM/main/get_input.py):
+# contactparameter=[penalty,slave_nodes,'plane',X_R,normal,u_R]
 #   penalty    : penalty parameter eps
 #   slave_nodes: list of nodes which can get in contact with the rigid body
 #   X_R        : point on the rigid surface (reference configuration)
@@ -81,7 +82,7 @@ def input_contact_truss():
     X_R=[L+g0]
     normal=[-1.0]
     u_R=[0.0]           # wall is fixed
-    contactparameter=[penalty,slave_nodes,X_R,normal,u_R]
+    contactparameter=[penalty,slave_nodes,'plane',X_R,normal,u_R]
 
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,

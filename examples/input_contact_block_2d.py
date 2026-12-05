@@ -17,7 +17,7 @@
 # Contact becomes active as soon as the gap is closed. Afterwards the block
 # is compressed (penetration ~ contact force/penalty).
 #
-# contactparameter=[penalty,slave_nodes,X_R,normal,u_R] (see
+# contactparameter=[penalty,slave_nodes,'plane',X_R,normal,u_R] (see
 # input_contact_truss.py for a description)
 #
 # coded by abartels
@@ -88,7 +88,7 @@ def input_contact_block_2d():
     X_R=[0.0,-g0]
     normal=[0.0,1.0]
     u_R=[0.0,0.15]
-    contactparameter=[penalty,slave_nodes,X_R,normal,u_R]
+    contactparameter=[penalty,slave_nodes,'plane',X_R,normal,u_R]
 
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,

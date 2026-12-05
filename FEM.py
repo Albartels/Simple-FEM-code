@@ -25,6 +25,7 @@ from src_FEM.main.assembly import *
 from src_FEM.main.solve import *
 from src_FEM.main.output_vtk import *
 from src_FEM.contact.penalty_contact_rigid import *
+from src_FEM.contact.output_rigid_vtk import *
 
 # boundary value problems
 from examples.input_ex_truss import *
@@ -32,6 +33,7 @@ from examples.input_3el_plane_strain import *
 from examples.input_beam import *
 from examples.input_contact_truss import *
 from examples.input_contact_block_2d import *
+from examples.input_contact_indenter_2d import *
 
 
 ###############################################################################
@@ -76,6 +78,13 @@ contactparameter=None
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
 #    solveparameter,contactparameter]=input_contact_block_2d()
+
+# example 6: 2d rigid half circle (indenter) pressed into an elastic
+# rectangular block: penalty contact, 4-noded linear elements (plane strain)
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,contactparameter]=input_contact_indenter_2d()
 
 ###############################################################################
 # end of defining input
@@ -161,8 +170,8 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
         # penalty contact with rigid body: contact forces and stiffness
         fcont=np.zeros(nnp*ndf)
         if contact is not None:
-            contact_rigid_plane(ndm,ndf,nnp,X1,u,contact,
-                                scale_factor(loadcurve, tot_time),fcont,K)
+            contact_rigid(ndm,ndf,nnp,X1,u,contact,
+                          scale_factor(loadcurve, tot_time),fcont,K)
         
         e_assembly_time=time.time()                
         #######################################################################
@@ -196,7 +205,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
                 e_solving_time-s_solving_time))
         if contact is not None:
             print('         # active contact nodes: %3i # min. gap: %+12.7E'\
-                  %(contact.nactive,np.min(contact.gap)))
+                  %(contact.nactive,np.nanmin(np.append(contact.gap,np.inf))))
         iter1+=1
         ### end of while loop
         
@@ -224,6 +233,9 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
 
     output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
         X1,elements,fsur,fvol,fdyn,freac,u,fcont)
+    if contact is not None:
+        output_rigid_vtk(io_file_name,ndm,step,X1,contact,
+                         scale_factor(loadcurve, tot_time))
 
     ###########################################################################
     # end of writing output -->> .vtk
