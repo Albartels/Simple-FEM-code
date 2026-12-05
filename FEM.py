@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 ###############################################################################
-# Simple FE-code for developing material routines (without contact)
+# Simple FE-code for developing material routines
+# (optional: penalty contact with rigid body)
 # The code is written using free accessible python libaries 
 # (numpy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
@@ -23,17 +24,23 @@ from src_FEM.main.help_functions import *
 from src_FEM.main.assembly import *
 from src_FEM.main.solve import *
 from src_FEM.main.output_vtk import *
+from src_FEM.contact.penalty_contact_rigid import *
 
 # boundary value problems
 from examples.input_ex_truss import *
 from examples.input_3el_plane_strain import *
 from examples.input_beam import *
+from examples.input_contact_truss import *
+from examples.input_contact_block_2d import *
 
 
 ###############################################################################
 # start of defining input
 ###############################################################################
 start_time=time.time()
+
+# contact definition: default no contact
+contactparameter=None
 
 # example 1: of a 1d truss: linear elastic material response
 # 2 noded line elements
@@ -56,6 +63,20 @@ start_time=time.time()
     drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
     solveparameter]=input_3d_beam()
 
+# example 4: 1d truss pressed against a rigid wall: penalty contact
+# 2 noded line elements
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,contactparameter]=input_contact_truss()
+
+# example 5: 2d block (plane strain) pushed by a moving rigid plane:
+# penalty contact, 4-noded linear elements
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,contactparameter]=input_contact_block_2d()
+
 ###############################################################################
 # end of defining input
 ###############################################################################
@@ -72,6 +93,8 @@ start_time=time.time()
     material,material_number,connectivity,X1,
     drlt,neum,
     solveparameter)
+
+contact=input_contact(ndm,nnp,contactparameter)
             
 ###############################################################################
 # end getting input
@@ -134,6 +157,12 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
         K=np.zeros((nnp*ndf,nnp*ndf))
         assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                  fvol,fdyn,fint,K)
+
+        # penalty contact with rigid body: contact forces and stiffness
+        fcont=np.zeros(nnp*ndf)
+        if contact is not None:
+            contact_rigid_plane(ndm,ndf,nnp,X1,u,contact,
+                                scale_factor(loadcurve, tot_time),fcont,K)
         
         e_assembly_time=time.time()                
         #######################################################################
@@ -149,7 +178,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
         # define residuums vector
         rsd=np.zeros(ndf*nnp)
         rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
-            +fsur[freeDofs]+fdyn[freeDofs]
+            +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
         
         [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs, \
               solveParam.tol,rsd,K,u)
@@ -165,6 +194,9 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
 # Ass. Time: %8.8fs # Sol. Time: %8.8fs'\
               %(iter1,rsn,e_assembly_time-s_assembly_time,\
                 e_solving_time-s_solving_time))
+        if contact is not None:
+            print('         # active contact nodes: %3i # min. gap: %+12.7E'\
+                  %(contact.nactive,np.min(contact.gap)))
         iter1+=1
         ### end of while loop
         
@@ -191,7 +223,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
     ###########################################################################
 
     output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
-        X1,elements,fsur,fvol,fdyn,freac,u)
+        X1,elements,fsur,fvol,fdyn,freac,u,fcont)
 
     ###########################################################################
     # end of writing output -->> .vtk
@@ -236,9 +268,24 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
             output_text+='  %+8.4E' %X1[inp,ii]
         for ii in range(ndf):
             output_text+='  %+8.4E' %(fsur[inp*ndf+ii]+fvol[inp*ndf+ii]+\
-                                      fdyn[inp*ndf+ii]+freac[inp*ndf+ii])
+                                      fdyn[inp*ndf+ii]+freac[inp*ndf+ii]+\
+                                      fcont[inp*ndf+ii])
         print(output_text)    
     print('\n')
+    if contact is not None:
+        print('*'*72)
+        print('*'*3+' C O N T A C T  (penalty, rigid body)')
+        print('*'*72)
+        output_text='  Node          Gap'
+        for ii in range(ndm):
+            output_text+='    %1i F_contact' %(ii+1)
+        print(output_text)
+        for ii,node in enumerate(contact.slave_nodes):
+            output_text='%6i  %+8.4E' %(node,contact.gap[ii])
+            for jj in range(ndm):
+                output_text+='  %+8.4E' %fcont[(node-1)*ndf+jj]
+            print(output_text)
+        print('\n')
     ###########################################################################
     # end of writing output terminal and file
     ###########################################################################

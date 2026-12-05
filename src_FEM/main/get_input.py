@@ -8,6 +8,8 @@
 ###############################################################################
 
 from src_FEM.main.structs import *
+import sys
+import numpy as np
 
 def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
         material,material_number,connectivity,X1,
@@ -81,3 +83,40 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     return (elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
             numneumDofs,neumDofs,numfreeDofs,freeDofs)
 
+
+
+###############################################################################
+# Sorting the contact input into the struct contact_param.
+# contactparameter=[penalty,slave_nodes,X_R,normal,u_R] with
+#   penalty    : penalty parameter eps
+#   slave_nodes: list of node numbers (starting at 1) which can get in contact
+#   X_R        : point on the rigid surface (reference configuration)
+#   normal     : outward normal of rigid body (pointing to deformable body)
+#   u_R        : rigid body translation, scaled with the load curve
+# If no contact is defined (contactparameter=None), None is returned.
+###############################################################################
+
+def input_contact(ndm,nnp,contactparameter):
+
+    if contactparameter is None:
+        return None
+
+    contact=contact_param()
+    contact.penalty=float(contactparameter[0])
+    contact.slave_nodes=[int(nn) for nn in contactparameter[1]]
+    contact.X_R=np.array(contactparameter[2],dtype=float).reshape(ndm)
+    normal=np.array(contactparameter[3],dtype=float).reshape(ndm)
+    contact.normal=normal/np.linalg.norm(normal)
+    contact.u_R=np.array(contactparameter[4],dtype=float).reshape(ndm)
+
+    if contact.penalty<=0.0:
+        sys.exit('Error: penalty parameter has to be positive')
+    for nn in contact.slave_nodes:
+        if nn<1 or nn>nnp:
+            sys.exit('Error: contact slave node %i does not exist' %nn)
+
+    # initialize output quantities
+    contact.gap=np.zeros(len(contact.slave_nodes))
+    contact.nactive=0
+
+    return contact
