@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 ###############################################################################
-# Simple FE-code for developing material routines (without contact)
+# Simple FE-code for developing material routines
+# (optional: penalty contact with rigid body or between deformable bodies)
 # The code is written using free accessible python libaries
 # (numpy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
@@ -16,6 +17,10 @@
 #   python FEM.py examples/truss_1d.inp              # 1d truss (T1D2)
 #   python FEM.py examples/L_shape_plane_strain.inp  # 2d plane strain (CPE4)
 #   python FEM.py examples/beam_3d.inp               # 3d beam (C3D8)
+#   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
+#   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
+#   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
+#   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
 #   python FEM.py -h                                 # help
 #
@@ -30,19 +35,21 @@
 #$ conda install -c anaconda vtk
 
 import os
-import sys
 import time
 import argparse
 import numpy as np
 
 # self defined routines and modules
 from src_FEM.main.read_inp import read_inp
-from src_FEM.main.get_input import input_data
+from src_FEM.main.get_input import input_data, input_contact
 from src_FEM.main.help_functions import scale_factor
 from src_FEM.main.assembly import assembly
 from src_FEM.main.solve import solve
 from src_FEM.main.output_vtk import output_vtk
-from src_FEM.main.output_terminal import output_terminal
+from src_FEM.main.output_terminal import output_terminal, output_contact
+from src_FEM.contact.penalty_contact_rigid import contact_rigid
+from src_FEM.contact.penalty_contact_nts import contact_nts
+from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
 
 
 # default folder for the .vtu output files
@@ -62,15 +69,15 @@ def fem(input_file,output_dir=OUTPUT_DIR):
         drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
         solveparameter,contactparameter]=read_inp(input_file)
 
-    if contactparameter is not None:
-        sys.exit('Error: contact is not implemented in this version')
-
     [elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
         numneumDofs,neumDofs,numfreeDofs,freeDofs] = input_data(nmat,nel,
         nen,ndm,ndf,nst,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
         solveparameter)
+
+    # contact definition (None: no contact)
+    contact=input_contact(ndm,nnp,contactparameter)
 
     os.makedirs(output_dir,exist_ok=True)
     io_file_name=os.path.join(output_dir,io_file_name)
@@ -115,12 +122,21 @@ def fem(input_file,output_dir=OUTPUT_DIR):
             K=np.zeros((nnp*ndf,nnp*ndf))
             assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                      fvol,fdyn,fint,K)
+
+            # penalty contact: contact forces and stiffness
+            fcont=np.zeros(nnp*ndf)
+            if contact is not None:
+                if contact.type=='nts':
+                    contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K)
+                else:
+                    contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,
+                                  fcont,K)
             e_assembly_time=time.time()
 
             # residual and solution of the linearized system
             rsd=np.zeros(ndf*nnp)
             rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
-                +fsur[freeDofs]+fdyn[freeDofs]
+                +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
 
             [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
                           solveParam.tol,rsd,K,u)
@@ -130,6 +146,10 @@ def fem(input_file,output_dir=OUTPUT_DIR):
                   '# Ass. Time: %8.8fs # Sol. Time: %8.8fs'
                   %(iter1,rsn,e_assembly_time-s_assembly_time,
                     e_solving_time-e_assembly_time))
+            if contact is not None:
+                print('         # active contact nodes: %3i # min. gap: '
+                      '%+12.7E' %(contact.nactive,
+                                  np.nanmin(np.append(contact.gap,np.inf))))
             iter1+=1
 
         if rsn>solveParam.tol:
@@ -144,7 +164,7 @@ def fem(input_file,output_dir=OUTPUT_DIR):
         # reaction forces: equilibrium at dirichlet dofs
         freac=np.zeros(nnp*ndf)
         freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
-                          +fsur[drltDofs]+fdyn[drltDofs])
+                          +fsur[drltDofs]+fdyn[drltDofs]+fcont[drltDofs])
 
         solve_time=time.time()
         print('Solution time for %2i. step: %12.8fs'
@@ -155,9 +175,13 @@ def fem(input_file,output_dir=OUTPUT_DIR):
         # output: .vtu file and terminal
         #######################################################################
         output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
-            X1,elements,fsur,fvol,fdyn,freac,u)
+            X1,elements,fsur,fvol,fdyn,freac,u,fcont)
 
-        output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac)
+        output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
+
+        if contact is not None:
+            output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor)
+            output_contact(ndm,ndf,contact,fcont)
 
         post_time=time.time()
         print('Postprocessing time for %2i. step: %12.8fs \n'

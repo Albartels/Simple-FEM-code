@@ -16,13 +16,17 @@ import numpy as np
 from src_FEM.main.create_unstructuredgrid_vtk import *
 
 def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
-        X1,elements,fsur,fvol,fdyn,freac,u):
+        X1,elements,fsur,fvol,fdyn,freac,u,fcont=None):
     
     # in this routine only writing data into files
     # point, elements and connectivity is managed by 
     # create_unstructuredgrid_vtk()
     
     print('creation of output file:',io_file_name+str(step)+'.vtu')
+
+    # contact forces: zero if no contact is defined
+    if fcont is None:
+        fcont=np.zeros(nnp*ndf)
     
     
     # storing the time
@@ -49,6 +53,9 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     freac_data=vtk.vtkDoubleArray()    
     freac_data.SetName('F_freac')
     freac_data.SetNumberOfComponents(3)
+    fcont_data=vtk.vtkDoubleArray()
+    fcont_data.SetName('F_contact')
+    fcont_data.SetNumberOfComponents(3)
     for inp in range(nnp):
         if (ndm==1):
             u_data.InsertNextTuple3(u[ndf*inp,0],0.0,0.0)
@@ -56,18 +63,21 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
             fdyn_data.InsertNextTuple3(fdyn[ndf*inp],0.0,0.0)
             fsur_data.InsertNextTuple3(fsur[ndf*inp],0.0,0.0)
             freac_data.InsertNextTuple3(freac[ndf*inp],0.0,0.0)
+            fcont_data.InsertNextTuple3(fcont[ndf*inp],0.0,0.0)
         if (ndm==2):
             u_data.InsertNextTuple3(u[ndf*inp,0],u[ndf*inp+1,0],0.0)
             fvol_data.InsertNextTuple3(fvol[ndf*inp],fvol[ndf*inp+1],0.0)
             fdyn_data.InsertNextTuple3(fdyn[ndf*inp],fdyn[ndf*inp+1],0.0)
             fsur_data.InsertNextTuple3(fsur[ndf*inp],fsur[ndf*inp+1],0.0)
             freac_data.InsertNextTuple3(freac[ndf*inp],freac[ndf*inp+1],0.0)
+            fcont_data.InsertNextTuple3(fcont[ndf*inp],fcont[ndf*inp+1],0.0)
         if (ndm==3):
             u_data.InsertNextTuple3(u[ndf*inp,0],u[ndf*inp+1,0],u[ndf*inp+2,0])
             fvol_data.InsertNextTuple3(fvol[ndf*inp],fvol[ndf*inp+1],fvol[ndf*inp+2])
             fdyn_data.InsertNextTuple3(fdyn[ndf*inp],fdyn[ndf*inp+1],fdyn[ndf*inp+2])
             fsur_data.InsertNextTuple3(fsur[ndf*inp],fsur[ndf*inp+1],fsur[ndf*inp+2])
             freac_data.InsertNextTuple3(freac[ndf*inp],freac[ndf*inp+1],freac[ndf*inp+2])
+            fcont_data.InsertNextTuple3(fcont[ndf*inp],fcont[ndf*inp+1],fcont[ndf*inp+2])
     ### end point data
     
     
@@ -113,6 +123,7 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     unstructuredGrid.GetPointData().AddArray(fvol_data)
     unstructuredGrid.GetPointData().AddArray(fdyn_data)
     unstructuredGrid.GetPointData().AddArray(freac_data)
+    unstructuredGrid.GetPointData().AddArray(fcont_data)
     unstructuredGrid.GetCellData().AddArray(mat_data)
     unstructuredGrid.GetCellData().AddArray(volume_data)
     unstructuredGrid.GetCellData().AddArray(stress_data)

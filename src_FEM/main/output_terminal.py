@@ -36,3 +36,23 @@ def output_terminal(ndm,ndf,nnp,X1,u,forces):
     print('\n')
 
     return 0
+
+
+def output_contact(ndm,ndf,contact,fcont):
+
+    # gap and contact force of all slave nodes
+    print('*'*72)
+    print('*'*3+' C O N T A C T  (penalty, type: %s)' %contact.type)
+    print('*'*72)
+    text='  Node          Gap'
+    for ii in range(ndm):
+        text+='    %1i F_contact' %(ii+1)
+    print(text)
+    for ii,node in enumerate(contact.slave_nodes):
+        text='%6i  %+8.4E' %(node,contact.gap[ii])
+        for jj in range(ndm):
+            text+='  %+8.4E' %fcont[(node-1)*ndf+jj]
+        print(text)
+    print('\n')
+
+    return 0
