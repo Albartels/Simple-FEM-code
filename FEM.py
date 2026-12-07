@@ -10,8 +10,18 @@
 # the Abaqus input format (.inp), see src_FEM/main/read_inp.py and the
 # examples in the folder examples.
 #
-# usage:  python FEM.py [input file]
-#         without argument the input file INPUT_FILE (see below) is used
+# usage:  python FEM.py <input file> [--output-dir <folder>]
+#
+# example calls (from the folder containing FEM.py):
+#   python FEM.py examples/truss_1d.inp              # 1d truss (T1D2)
+#   python FEM.py examples/L_shape_plane_strain.inp  # 2d plane strain (CPE4)
+#   python FEM.py examples/beam_3d.inp               # 3d beam (C3D8)
+#   python FEM.py examples/beam_3d.inp --output-dir beam_results
+#   python FEM.py -h                                 # help
+#
+# in Anaconda-Spyder the input file is given as command line option:
+#   Run -->> Configuration per file -->> Command line options:
+#   examples/beam_3d.inp
 #
 # coded by abartels
 ###############################################################################
@@ -22,6 +32,7 @@
 import os
 import sys
 import time
+import argparse
 import numpy as np
 
 # self defined routines and modules
@@ -34,19 +45,11 @@ from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal
 
 
-###############################################################################
-# input file (used if no input file is given as command line argument)
-#   examples/truss_1d.inp              1d truss, 2-node truss elements
-#   examples/L_shape_plane_strain.inp  3 element test, plane strain, 4 nodes
-#   examples/beam_3d.inp               3d beam, 8-node hexahedral elements
-###############################################################################
-INPUT_FILE='examples/beam_3d.inp'
-
-# folder for the .vtu output files
+# default folder for the .vtu output files
 OUTPUT_DIR='results'
 
 
-def fem(input_file):
+def fem(input_file,output_dir=OUTPUT_DIR):
 
     start_time=time.time()
 
@@ -69,8 +72,8 @@ def fem(input_file):
         drlt,neum,
         solveparameter)
 
-    os.makedirs(OUTPUT_DIR,exist_ok=True)
-    io_file_name=os.path.join(OUTPUT_DIR,io_file_name)
+    os.makedirs(output_dir,exist_ok=True)
+    io_file_name=os.path.join(output_dir,io_file_name)
 
     solve_time0=time.time()
     print('Preprocessing Time: %12.8fs \n' %(solve_time0-start_time))
@@ -165,10 +168,27 @@ def fem(input_file):
     return u[:,0]
 
 
-if __name__=='__main__':
-    input_file=sys.argv[1] if len(sys.argv)>1 else INPUT_FILE
+def parse_arguments():
+    parser=argparse.ArgumentParser(
+        description='Simple FE-code: solves the boundary value problem '
+                    'defined in an Abaqus style input file (.inp)',
+        epilog='example: python FEM.py examples/beam_3d.inp')
+    parser.add_argument('input_file',
+        help='input file in Abaqus format (.inp), e.g. examples/beam_3d.inp')
+    parser.add_argument('--output-dir',default=OUTPUT_DIR,
+        help='folder for the .vtu output files (default: %(default)s)')
+    args=parser.parse_args()
+
     # relative paths are also searched relative to the location of FEM.py
+    input_file=args.input_file
     if not os.path.isfile(input_file):
         input_file=os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                input_file)
-    fem(input_file)
+                                args.input_file)
+    if not os.path.isfile(input_file):
+        parser.error('input file %s not found' %args.input_file)
+    return (input_file,args.output_dir)
+
+
+if __name__=='__main__':
+    (input_file,output_dir)=parse_arguments()
+    fem(input_file,output_dir)

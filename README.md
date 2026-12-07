@@ -10,10 +10,14 @@ Although its generalized program setup, the material behavior is restricted to s
 The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
 
 ```
+python FEM.py examples/truss_1d.inp
+python FEM.py examples/L_shape_plane_strain.inp
 python FEM.py examples/beam_3d.inp
+python FEM.py examples/beam_3d.inp --output-dir beam_results
+python FEM.py -h
 ```
 
-Without argument, the input file `INPUT_FILE` defined at the top of `FEM.py` is used, so the code can also be started easily in Anaconda-Spyder. The output is written in vtk format (`.vtu`) into the folder `results`, which can be read with the visualization program Paraview. Displacements and forces are also printed to the terminal.
+The input file is a required argument. In Anaconda-Spyder it is given under Run -> Configuration per file -> Command line options. The output is written in vtk format (`.vtu`) into the folder `results` (or the folder given by `--output-dir`), which can be read with the visualization program Paraview. Displacements and forces are also printed to the terminal.
 
 ### Input format
 The input files use a subset of the Abaqus input format (`.inp`), which is read by `src_FEM/main/read_inp.py`. Lines starting with `**` are comments, keywords start with `*`, data lines are comma separated. Node and element numbers can be arbitrary, they are renumbered internally. A short example (one plane strain element):
