@@ -10,6 +10,7 @@
 
 #from vtk import *
 import vtk
+import numpy as np
 
 # self defined module
 from src_FEM.main.create_unstructuredgrid_vtk import *
@@ -84,8 +85,11 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
         stress_data.SetNumberOfComponents(1)
         for iel in range(nel):
             mat_data.InsertNextValue(elements[iel].mat.Mat_number)
-            volume_data.InsertNextValue(elements[iel].statVar[1])
-            stress_data.InsertNextValue(elements[iel].statVar[0])
+            # statVar may contain 1x1 arrays (1d element) -->> scalar
+            volume_data.InsertNextValue(
+                float(np.ravel(elements[iel].statVar[1])[0]))
+            stress_data.InsertNextValue(
+                float(np.ravel(elements[iel].statVar[0])[0]))
     else:
         stress_data.SetNumberOfComponents(9)    
         for iel in range(nel):
