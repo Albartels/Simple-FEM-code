@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 ###############################################################################
 # Simple generator for structured meshes of rectangular (2d, 4-noded quads)
-# and cuboid (3d, 8-noded hexahedrons) blocks. Used for the tie examples, in
-# which two independently meshed blocks are coupled.
+# and cuboid (3d, 8-noded hexahedrons) blocks. Used in the tie tests and to
+# generate the tie examples (two independently meshed blocks).
 # Node numbers start at 1 + node_offset (input convention of the FE code).
 #
 # coded by abartels

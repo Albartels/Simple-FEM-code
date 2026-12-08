@@ -1,0 +1,770 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+###############################################################################
+# Reader for input files in (a subset of) the Abaqus input format (.inp).
+#
+# The file is read keyword by keyword and converted into the input quantities
+# of the code:
+#   (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,contactparameter,ties)
+#
+# General rules (as in Abaqus):
+#   - lines starting with ** are comments
+#   - keyword lines start with *, parameters are separated by commas:
+#       *KEYWORD, PARAM1=VALUE, PARAM2
+#   - data lines are comma separated
+#   - keywords and parameters are case insensitive, names (sets, materials,
+#     surfaces) are case insensitive as well
+#   - node and element numbers can be arbitrary (positive) integers, they are
+#     renumbered internally in order of appearance (1,2,...,nnp)
+#
+# Supported keywords (model data):
+#   *HEADING                    title (following data lines)
+#   *INCLUDE, INPUT=file        include another file (path relative to file)
+#   *NODE [, NSET=name]         node, x [, y [, z]]
+#   *ELEMENT, TYPE=type [, ELSET=name]
+#                               element, node_1, ..., node_nen
+#       type: T1D2  2-node truss in 1d                  (no Abaqus type)
+#             CPE4  4-node plane strain quadrilateral
+#             C3D8  8-node hexahedron
+#   *NSET, NSET=name [, GENERATE]       nodes / node sets  or  start,end,inc
+#   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
+#   *MATERIAL, NAME=name
+#   *ELASTIC                    E [, nu]
+#   *SOLID SECTION, ELSET=name, MATERIAL=name
+#                               optional data line: cross section area
+#                               (required for truss elements T1D2)
+#   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
+#
+# Supported keywords (history data, one step):
+#   *STEP [, INC=n]             n: maximum number of increments (maxstep)
+#   *STATIC                     dt, total time
+#   *SOLVER CONTROLS            maxiter, tol            (no Abaqus keyword)
+#   *BOUNDARY [, AMPLITUDE=name]
+#                               node|nset, first dof [, last dof [, value]]
+#                               node|nset, ENCASTRE | PINNED
+#                               rigid surface, first dof [, last dof [, value]]
+#                               (translation of a rigid surface)
+#   *CLOAD [, AMPLITUDE=name]   node|nset, dof, value
+#   *DLOAD [, AMPLITUDE=name]   elset, BX|BY|BZ, value    (body force)
+#   *END STEP
+#   All prescribed values are scaled with one load curve: the amplitude
+#   referenced in the step, otherwise the only defined amplitude, otherwise
+#   a linear ramp from 0 to 1 over the step time (Abaqus default for *STATIC)
+#
+# Contact (penalty, simplified, see contactparameter below):
+#   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
+#   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
+#                                       (element faces, CPE4: S1=n1-n2,
+#                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
+#                                        C3D8: S1=n1-n2-n3-n4,
+#                                        S2=n5-n8-n7-n6, S3=n1-n5-n6-n2,
+#                                        S4=n2-n6-n7-n3, S5=n3-n7-n8-n4,
+#                                        S6=n4-n8-n5-n1)
+#   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
+#                               point x, y [, z]
+#                               outward normal nx, ny [, nz]
+#   *RIGID SURFACE, NAME=name, TYPE=CIRCLE             (no Abaqus keyword)
+#                               center x, y [, z]
+#                               radius
+#                               optional: direction of half circle dx, dy [,dz]
+#   *CONTACT PAIR, PENALTY=eps  slave surface, master surface
+#   contactparameter:
+#     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
+#     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
+#     deformable  : [penalty,slave_nodes,'nts',master_segments]
+#   (None if no contact pair is defined)
+#
+# Tie constraints (master-slave coupling, see tie_constraint.py):
+#   *TIE, NAME=name [, POSITION TOLERANCE=x] [, ADJUST=YES|NO]
+#         [, TYPE=SURFACE TO SURFACE | NODE TO SURFACE]
+#                               slave surface, master surface
+#       master: element surface (2d: line tie, 3d: surface tie)
+#       slave : element surface or node surface (TYPE=NODE, always
+#               node-to-surface)
+#       defaults as in Abaqus: ADJUST=YES, TYPE=SURFACE TO SURFACE,
+#       POSITION TOLERANCE: 5% of the typical master facet size
+#   ties: list of tie definitions (empty list if no tie is defined)
+#
+# coded by abartels
+###############################################################################
+
+import os
+import numpy as np
+
+
+# element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
+ELEMENT_TYPES={
+    'T1D2':{'ndm':1,'nen':2,'nqp':1,'nst':2,'Element_type':2},
+    'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
+    'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
+}
+
+# element faces (local node numbers starting at 0) for element surfaces
+ELEMENT_FACES={
+    'CPE4':{'S1':(0,1),'S2':(1,2),'S3':(2,3),'S4':(3,0)},
+    'C3D8':{'S1':(0,1,2,3),'S2':(4,7,6,5),'S3':(0,4,5,1),
+            'S4':(1,5,6,2),'S5':(2,6,7,3),'S6':(3,7,4,0)},
+}
+
+# default solver controls
+DEFAULT_MAXITER=10
+DEFAULT_TOL=1.0e-7
+
+
+class InputError(Exception):
+    pass
+
+
+###############################################################################
+# step 1: split file into keyword blocks
+###############################################################################
+
+class Block():
+    # one keyword with its parameters and data lines
+    def __init__(self,keyword,params,filename,line):
+        self.keyword=keyword
+        self.params=params
+        self.data=[]            # list of (list of strings, line number)
+        self.filename=filename
+        self.line=line
+
+    def error(self,text,line=None):
+        raise InputError('%s, line %i (*%s): %s'
+                         %(self.filename,line or self.line,self.keyword,text))
+
+
+def parse_keyword_line(text):
+    # '*Solid Section, elset=All, material=Steel' -->>
+    # ('SOLID SECTION', {'ELSET':'All','MATERIAL':'Steel'})
+    parts=[p.strip() for p in text[1:].split(',')]
+    keyword=' '.join(parts[0].upper().split())
+    params={}
+    for p in parts[1:]:
+        if p=='':
+            continue
+        if '=' in p:
+            key,value=p.split('=',1)
+            params[key.strip().upper()]=value.strip()
+        else:
+            params[p.upper()]=None
+    return (keyword,params)
+
+
+def read_blocks(filename):
+    blocks=[]
+    with open(filename,'r') as f:
+        lines=f.readlines()
+
+    continued=False
+    for ii,raw in enumerate(lines):
+        line=raw.strip()
+        lineno=ii+1
+        if line=='' or line.startswith('**'):
+            continue
+        if line.startswith('*'):
+            continued=False
+            (keyword,params)=parse_keyword_line(line)
+            if keyword=='INCLUDE':
+                if 'INPUT' not in params:
+                    raise InputError('%s, line %i: *INCLUDE without INPUT='
+                                     %(filename,lineno))
+                include=os.path.join(os.path.dirname(filename),
+                                     params['INPUT'])
+                blocks+=read_blocks(include)
+            else:
+                blocks.append(Block(keyword,params,filename,lineno))
+            continue
+        if len(blocks)==0:
+            raise InputError('%s, line %i: data line before first keyword'
+                             %(filename,lineno))
+        values=[v.strip() for v in line.split(',')]
+        # a trailing comma continues the data line (long element lines)
+        if continued:
+            prev,prevline=blocks[-1].data[-1]
+            blocks[-1].data[-1]=(prev+[v for v in values if v!=''],prevline)
+        else:
+            blocks[-1].data.append(([v for v in values if v!=''],lineno))
+        continued=line.endswith(',')
+    return blocks
+
+
+###############################################################################
+# step 2: interpret keyword blocks
+###############################################################################
+
+def to_float(block,value,line):
+    try:
+        return float(value)
+    except ValueError:
+        block.error('"%s" is not a number' %value,line)
+
+
+def to_int(block,value,line):
+    try:
+        return int(value)
+    except ValueError:
+        block.error('"%s" is not an integer' %value,line)
+
+
+def first_data(block):
+    if len(block.data)==0:
+        block.error('data line missing')
+    return block.data[0]
+
+
+def require(block,param):
+    if param not in block.params or block.params[param] is None:
+        block.error('parameter %s= is required' %param)
+    return block.params[param]
+
+
+class Model():
+    def __init__(self):
+        self.heading=''
+        self.nodes={}           # node label -->> coordinates (list)
+        self.node_order=[]      # node labels in order of appearance
+        self.elements={}        # element label -->> (type, node labels)
+        self.element_order=[]
+        self.nsets={}           # name -->> list of node labels
+        self.elsets={}          # name -->> list of element labels
+        self.materials={}       # name -->> {'E':..,'nu':..}
+        self.sections=[]        # list of (elset, material, area)
+        self.amplitudes={}      # name -->> array [[t...],[a...]]
+        self.amplitude_used=set()
+        self.step=False
+        self.maxstep=None
+        self.static=None        # (dt, total time)
+        self.maxiter=DEFAULT_MAXITER
+        self.tol=DEFAULT_TOL
+        self.boundary=[]        # (node label, dof, value)
+        self.rigid_boundary=[]  # (rigid surface, dof, value)
+        self.cload=[]           # (node label, dof, value)
+        self.body_force=[]      # (component, value)
+        self.node_surfaces={}   # name -->> node labels
+        self.element_surfaces={}# name -->> list of (element label, face)
+        self.rigid_surfaces={}  # name -->> dict
+        self.contact_pairs=[]   # (penalty, slave, master)
+        self.ties=[]            # (name, slave, master, params, block, line)
+
+
+def node_list(model,block,entries,line):
+    # entries: node labels or node set names -->> node labels
+    labels=[]
+    for e in entries:
+        if e.upper() in model.nsets:
+            labels+=model.nsets[e.upper()]
+        else:
+            try:
+                n=int(e)
+            except ValueError:
+                block.error('node set "%s" not defined' %e,line)
+            if n not in model.nodes:
+                block.error('node %i not defined' %n,line)
+            labels.append(n)
+    return labels
+
+
+def element_list(model,block,entries,line):
+    labels=[]
+    for e in entries:
+        if e.upper() in model.elsets:
+            labels+=model.elsets[e.upper()]
+        else:
+            try:
+                n=int(e)
+            except ValueError:
+                block.error('element set "%s" not defined' %e,line)
+            if n not in model.elements:
+                block.error('element %i not defined' %n,line)
+            labels.append(n)
+    return labels
+
+
+def generate(block,values,line):
+    if len(values)<2:
+        block.error('GENERATE needs start, end [, increment]',line)
+    start=to_int(block,values[0],line)
+    end=to_int(block,values[1],line)
+    inc=to_int(block,values[2],line) if len(values)>2 else 1
+    return list(range(start,end+1,inc))
+
+
+def read_model(blocks):
+    model=Model()
+    current_material=None
+
+    for b in blocks:
+        kw=b.keyword
+
+        if kw=='HEADING':
+            model.heading=' '.join(','.join(d) for d,l in b.data)
+
+        elif kw=='NODE':
+            for d,l in b.data:
+                n=to_int(b,d[0],l)
+                if n in model.nodes:
+                    b.error('node %i defined twice' %n,l)
+                model.nodes[n]=[to_float(b,v,l) for v in d[1:]]
+                model.node_order.append(n)
+                if 'NSET' in b.params:
+                    model.nsets.setdefault(b.params['NSET'].upper(),[]) \
+                        .append(n)
+
+        elif kw=='ELEMENT':
+            etype=require(b,'TYPE').upper()
+            if etype not in ELEMENT_TYPES:
+                b.error('element type %s not implemented (available: %s)'
+                        %(etype,', '.join(ELEMENT_TYPES)))
+            nen=ELEMENT_TYPES[etype]['nen']
+            for d,l in b.data:
+                if len(d)!=nen+1:
+                    b.error('%s needs %i nodes' %(etype,nen),l)
+                e=to_int(b,d[0],l)
+                if e in model.elements:
+                    b.error('element %i defined twice' %e,l)
+                cn=[to_int(b,v,l) for v in d[1:]]
+                for n in cn:
+                    if n not in model.nodes:
+                        b.error('node %i of element %i not defined' %(n,e),l)
+                model.elements[e]=(etype,cn)
+                model.element_order.append(e)
+                if 'ELSET' in b.params:
+                    model.elsets.setdefault(b.params['ELSET'].upper(),[]) \
+                        .append(e)
+
+        elif kw=='NSET':
+            name=require(b,'NSET').upper()
+            labels=model.nsets.setdefault(name,[])
+            for d,l in b.data:
+                if 'GENERATE' in b.params:
+                    new=generate(b,d,l)
+                    for n in new:
+                        if n not in model.nodes:
+                            b.error('node %i not defined' %n,l)
+                    labels+=new
+                else:
+                    labels+=node_list(model,b,d,l)
+
+        elif kw=='ELSET':
+            name=require(b,'ELSET').upper()
+            labels=model.elsets.setdefault(name,[])
+            for d,l in b.data:
+                if 'GENERATE' in b.params:
+                    new=generate(b,d,l)
+                    for e in new:
+                        if e not in model.elements:
+                            b.error('element %i not defined' %e,l)
+                    labels+=new
+                else:
+                    labels+=element_list(model,b,d,l)
+
+        elif kw=='MATERIAL':
+            current_material=require(b,'NAME').upper()
+            model.materials[current_material]={}
+
+        elif kw=='ELASTIC':
+            if current_material is None:
+                b.error('*ELASTIC outside of *MATERIAL')
+            d,l=first_data(b)
+            if len(d)>2:
+                b.error('*ELASTIC needs: E [, nu]',l)
+            model.materials[current_material]['E']=to_float(b,d[0],l)
+            model.materials[current_material]['nu']= \
+                to_float(b,d[1],l) if len(d)>1 else 0.0
+
+        elif kw=='SOLID SECTION':
+            elset=require(b,'ELSET').upper()
+            material=require(b,'MATERIAL').upper()
+            if elset not in model.elsets:
+                b.error('element set %s not defined' %elset)
+            area=None
+            if len(b.data)>0 and len(b.data[0][0])>0:
+                area=to_float(b,b.data[0][0][0],b.data[0][1])
+            model.sections.append((elset,material,area,b))
+
+        elif kw=='AMPLITUDE':
+            name=require(b,'NAME').upper()
+            values=[to_float(b,v,l) for d,l in b.data for v in d]
+            if len(values)<4 or len(values)%2!=0:
+                b.error('amplitude needs pairs t,a (at least two)')
+            model.amplitudes[name]=np.array([values[0::2],values[1::2]])
+
+        elif kw=='STEP':
+            if model.step:
+                b.error('only one *STEP is supported')
+            model.step=True
+            if 'INC' in b.params:
+                model.maxstep=to_int(b,b.params['INC'],b.line)
+
+        elif kw=='STATIC':
+            d,l=first_data(b)
+            if len(d)<2:
+                b.error('*STATIC needs: time increment, total time',l)
+            model.static=(to_float(b,d[0],l),to_float(b,d[1],l))
+
+        elif kw=='SOLVER CONTROLS':
+            d,l=first_data(b)
+            model.maxiter=to_int(b,d[0],l)
+            if len(d)>1:
+                model.tol=to_float(b,d[1],l)
+
+        elif kw=='BOUNDARY':
+            read_amplitude_param(model,b)
+            for d,l in b.data:
+                if d[0].upper() in model.rigid_surfaces:
+                    (dof1,dof2,value)=boundary_dofs(b,d,l)
+                    for dof in range(dof1,dof2+1):
+                        model.rigid_boundary.append((d[0].upper(),dof,value))
+                    continue
+                labels=node_list(model,b,[d[0]],l)
+                if len(d)>1 and d[1].upper() in ['ENCASTRE','PINNED']:
+                    dofs=[1,2,3,4,5,6] if d[1].upper()=='ENCASTRE' \
+                        else [1,2,3]
+                    for n in labels:
+                        for dof in dofs:
+                            model.boundary.append((n,dof,0.0,True))
+                    continue
+                (dof1,dof2,value)=boundary_dofs(b,d,l)
+                for n in labels:
+                    for dof in range(dof1,dof2+1):
+                        model.boundary.append((n,dof,value,False))
+
+        elif kw=='CLOAD':
+            read_amplitude_param(model,b)
+            for d,l in b.data:
+                if len(d)<3:
+                    b.error('*CLOAD needs: node|nset, dof, value',l)
+                labels=node_list(model,b,[d[0]],l)
+                dof=to_int(b,d[1],l)
+                value=to_float(b,d[2],l)
+                for n in labels:
+                    model.cload.append((n,dof,value))
+
+        elif kw=='DLOAD':
+            read_amplitude_param(model,b)
+            for d,l in b.data:
+                if len(d)<3 or d[1].upper() not in ['BX','BY','BZ']:
+                    b.error('*DLOAD needs: elset, BX|BY|BZ, value',l)
+                # body force vector is global in the code
+                element_list(model,b,[d[0]],l)
+                comp=['BX','BY','BZ'].index(d[1].upper())
+                model.body_force.append((comp,to_float(b,d[2],l)))
+
+        elif kw=='END STEP':
+            pass
+
+        elif kw=='SURFACE':
+            name=require(b,'NAME').upper()
+            stype=b.params.get('TYPE','ELEMENT').upper()
+            if stype=='NODE':
+                model.node_surfaces[name]=[n for d,l in b.data
+                    for n in node_list(model,b,d,l)]
+            elif stype=='ELEMENT':
+                faces=[]
+                for d,l in b.data:
+                    if len(d)<2:
+                        b.error('element surface needs: element|elset, face',
+                                l)
+                    for e in element_list(model,b,[d[0]],l):
+                        faces.append((e,d[1].upper(),l))
+                model.element_surfaces[name]=(faces,b)
+            else:
+                b.error('surface TYPE=%s not supported' %stype)
+
+        elif kw=='RIGID SURFACE':
+            name=require(b,'NAME').upper()
+            rtype=require(b,'TYPE').upper()
+            rows=[[to_float(b,v,l) for v in d] for d,l in b.data]
+            if rtype=='PLANE':
+                if len(rows)!=2:
+                    b.error('rigid plane needs two data lines: point, normal')
+                model.rigid_surfaces[name]={'type':'plane',
+                    'point':rows[0],'normal':rows[1]}
+            elif rtype=='CIRCLE':
+                if len(rows) not in [2,3]:
+                    b.error('rigid circle needs: center, radius '
+                            '[, direction of half circle]')
+                model.rigid_surfaces[name]={'type':'circle',
+                    'center':rows[0],'radius':rows[1][0],
+                    'half':rows[2] if len(rows)==3 else None}
+            else:
+                b.error('rigid surface TYPE=%s not supported' %rtype)
+
+        elif kw=='CONTACT PAIR':
+            penalty=to_float(b,require(b,'PENALTY'),b.line)
+            for d,l in b.data:
+                if len(d)!=2:
+                    b.error('*CONTACT PAIR needs: slave, master',l)
+                model.contact_pairs.append((penalty,d[0].upper(),
+                                            d[1].upper(),b,l))
+
+        elif kw=='TIE':
+            name=require(b,'NAME')
+            for d,l in b.data:
+                if len(d)!=2:
+                    b.error('*TIE needs: slave surface, master surface',l)
+                model.ties.append((name,d[0].upper(),d[1].upper(),b,l))
+
+        else:
+            b.error('keyword not supported')
+
+    return model
+
+
+def read_amplitude_param(model,block):
+    if 'AMPLITUDE' in block.params:
+        name=block.params['AMPLITUDE'].upper()
+        if name not in model.amplitudes:
+            block.error('amplitude %s not defined' %name)
+        model.amplitude_used.add(name)
+
+
+def boundary_dofs(block,d,line):
+    # node|nset, first dof [, last dof [, value]]
+    if len(d)<2:
+        block.error('*BOUNDARY needs: node|nset, first dof [, last dof '
+                    '[, value]]',line)
+    dof1=to_int(block,d[1],line)
+    dof2=to_int(block,d[2],line) if len(d)>2 else dof1
+    value=to_float(block,d[3],line) if len(d)>3 else 0.0
+    if dof2<dof1:
+        block.error('last dof smaller than first dof',line)
+    return (dof1,dof2,value)
+
+
+###############################################################################
+# step 3: convert model into the input quantities of the code
+###############################################################################
+
+def read_inp(filename):
+
+    blocks=read_blocks(filename)
+    model=read_model(blocks)
+
+    # name for output files: name of input file
+    name=os.path.splitext(os.path.basename(filename))[0]+'_'
+
+    if len(model.elements)==0:
+        raise InputError('%s: no elements defined' %filename)
+
+    # element type: only one type per model
+    etypes=set(model.elements[e][0] for e in model.element_order)
+    if len(etypes)>1:
+        raise InputError('%s: only one element type per model supported, '
+                         'found %s' %(filename,', '.join(sorted(etypes))))
+    etype=etypes.pop()
+    props=ELEMENT_TYPES[etype]
+    ndm=props['ndm']; nen=props['nen']; nqp=props['nqp']; nst=props['nst']
+    ndf=ndm
+
+    # nodes: internal numbering 1..nnp in order of appearance
+    node_id={n:ii+1 for ii,n in enumerate(model.node_order)}
+    nnp=len(model.node_order)
+    X1=np.zeros((nnp,ndm))
+    for n in model.node_order:
+        coor=model.nodes[n]
+        if len(coor)<ndm:
+            raise InputError('%s: node %i needs %i coordinates for %s'
+                             %(filename,n,ndm,etype))
+        X1[node_id[n]-1,:]=coor[:ndm]
+
+    # elements and connectivity
+    el_id={e:ii+1 for ii,e in enumerate(model.element_order)}
+    nel=len(model.element_order)
+    connectivity=np.array([[node_id[n] for n in model.elements[e][1]]
+                           for e in model.element_order]).astype(int)
+
+    # materials: one material entry per section
+    # material[m]=[Mat_number,Element_type,parameter...]
+    if len(model.sections)==0:
+        raise InputError('%s: no *SOLID SECTION defined' %filename)
+    nmat=len(model.sections)
+    nparts=nmat
+    material=[]
+    material_number=[0]*nel
+    for m,(elset,matname,area,b) in enumerate(model.sections):
+        if matname not in model.materials or \
+                'E' not in model.materials[matname]:
+            b.error('material %s (with *ELASTIC) not defined' %matname)
+        mat=model.materials[matname]
+        if etype=='T1D2':
+            if area is None:
+                b.error('truss elements need the cross section area as '
+                        'data line')
+            parameter=[mat['E'],area]
+        else:
+            parameter=[mat['E'],mat['nu']]
+        material.append([m+1,props['Element_type']]+parameter)
+        for e in model.elsets[elset]:
+            if material_number[el_id[e]-1]!=0:
+                b.error('element %i is assigned to two sections' %e)
+            material_number[el_id[e]-1]=m+1
+    missing=[model.element_order[ii] for ii in range(nel)
+             if material_number[ii]==0]
+    if missing:
+        raise InputError('%s: elements without section: %s'
+                         %(filename,str(missing[:10])))
+
+    # dirichlet boundary conditions (later definition overwrites earlier)
+    bc={}
+    for (n,dof,value,full) in model.boundary:
+        if dof>ndf:
+            if full:
+                continue    # ENCASTRE/PINNED: only existing dofs
+            raise InputError('%s: dof %i does not exist (ndf=%i)'
+                             %(filename,dof,ndf))
+        bc[(node_id[n],dof)]=value
+    drlt=np.array([[n,0,dof] for (n,dof) in bc],dtype=int).reshape(-1,3)
+    drltLoad=np.array([bc[k] for k in bc],dtype=float)
+
+    # neumann boundary conditions (nodal forces are summed up)
+    cl={}
+    for (n,dof,value) in model.cload:
+        if dof>ndf:
+            raise InputError('%s: dof %i does not exist (ndf=%i)'
+                             %(filename,dof,ndf))
+        cl[(node_id[n],dof)]=cl.get((node_id[n],dof),0.0)+value
+    neum=np.array([[n,0,dof] for (n,dof) in cl],dtype=int).reshape(-1,3)
+    neumLoad=np.array([cl[k] for k in cl],dtype=float)
+
+    # body force vector
+    b_vec=np.zeros(ndm)
+    for comp,value in model.body_force:
+        if comp>=ndm:
+            raise InputError('%s: body force component %s does not exist'
+                             %(filename,['BX','BY','BZ'][comp]))
+        b_vec[comp]+=value
+
+    # solution parameter
+    if model.static is None:
+        raise InputError('%s: *STEP with *STATIC (dt, total time) required'
+                         %filename)
+    (dt,stopTime)=model.static
+    maxstep=model.maxstep if model.maxstep is not None \
+        else int(round(stopTime/dt))
+    solveparameter=[dt,stopTime,model.maxiter,maxstep,model.tol]
+
+    # load curve
+    if len(model.amplitude_used)>1:
+        raise InputError('%s: only one amplitude per model supported'
+                         %filename)
+    if len(model.amplitude_used)==1:
+        loadcurve=model.amplitudes[model.amplitude_used.pop()]
+    elif len(model.amplitudes)==1:
+        loadcurve=list(model.amplitudes.values())[0]
+    elif len(model.amplitudes)==0:
+        loadcurve=np.array([[0.0,stopTime],[0.0,1.0]])
+    else:
+        raise InputError('%s: several amplitudes defined, but none is '
+                         'referenced' %filename)
+
+    contactparameter=read_contact(filename,model,node_id,ndm)
+
+    ties=read_ties(model,node_id,ndm)
+
+    return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+            material_number,material,
+            drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+            solveparameter,contactparameter,ties)
+
+
+def surface_facets(model,name,node_id,block,line):
+    # element surface -->> list of facets (internal node numbers)
+    (faces,bs)=model.element_surfaces[name]
+    facets=[]
+    for (e,face,ls) in faces:
+        etype,cn=model.elements[e]
+        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
+            bs.error('face %s of element type %s not supported'
+                     %(face,etype),ls)
+        facets.append([node_id[cn[ii]] for ii in ELEMENT_FACES[etype][face]])
+    return facets
+
+
+def read_ties(model,node_id,ndm):
+    ties=[]
+    for (name,slave,master,b,l) in model.ties:
+        if ndm==1:
+            b.error('tie constraints are not available in 1d',l)
+        if master not in model.element_surfaces:
+            b.error('master surface %s has to be a surface with '
+                    'TYPE=ELEMENT' %master,l)
+        ttype=b.params.get('TYPE','SURFACE TO SURFACE')
+        ttype=' '.join(ttype.upper().split()) if ttype else ''
+        if ttype not in ['SURFACE TO SURFACE','NODE TO SURFACE']:
+            b.error('TYPE=%s not supported (SURFACE TO SURFACE, '
+                    'NODE TO SURFACE)' %ttype,l)
+        formulation=ttype.lower().replace(' ','_')
+        adjust=(b.params.get('ADJUST','YES') or 'YES').upper()
+        if adjust not in ['YES','NO']:
+            b.error('ADJUST=%s not supported (YES, NO)' %adjust,l)
+        postol=b.params.get('POSITION TOLERANCE',None)
+        postol=None if postol is None else to_float(b,postol,l)
+
+        if slave in model.element_surfaces:
+            slave_ent=surface_facets(model,slave,node_id,b,l)
+        elif slave in model.node_surfaces:
+            # node based slave surface: always node-to-surface
+            slave_ent=[node_id[n] for n in model.node_surfaces[slave]]
+            formulation='node_to_surface'
+        else:
+            b.error('slave surface %s not defined' %slave,l)
+
+        ties.append({'name':name,
+                     'type':'line' if ndm==2 else 'surface',
+                     'formulation':formulation,
+                     'master':surface_facets(model,master,node_id,b,l),
+                     'slave':slave_ent,
+                     'position_tolerance':postol,
+                     'adjust':adjust=='YES',
+                     'dofs':None})
+    return ties
+
+
+def read_contact(filename,model,node_id,ndm):
+    if len(model.contact_pairs)==0:
+        return None
+    if len(model.contact_pairs)>1:
+        raise InputError('%s: only one contact pair supported' %filename)
+
+    (penalty,slave,master,b,l)=model.contact_pairs[0]
+    if slave not in model.node_surfaces:
+        b.error('slave surface %s has to be a surface with TYPE=NODE'
+                %slave,l)
+    slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
+
+    if master in model.rigid_surfaces:
+        rs=model.rigid_surfaces[master]
+        u_R=[0.0]*ndm
+        for (name,dof,value) in model.rigid_boundary:
+            if name==master:
+                if dof>ndm:
+                    b.error('dof %i of rigid surface does not exist' %dof)
+                u_R[dof-1]=value
+        if rs['type']=='plane':
+            return [penalty,slave_nodes,'plane',rs['point'][:ndm],
+                    rs['normal'][:ndm],u_R]
+        else:
+            half=None if rs['half'] is None else rs['half'][:ndm]
+            return [penalty,slave_nodes,'circle',rs['center'][:ndm],
+                    rs['radius'],u_R,half]
+
+    if master in model.element_surfaces:
+        (faces,bs)=model.element_surfaces[master]
+        segments=[]
+        for (e,face,ls) in faces:
+            etype,cn=model.elements[e]
+            if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
+                bs.error('face %s of element type %s not supported'
+                         %(face,etype),ls)
+            if len(ELEMENT_FACES[etype][face])!=2:
+                bs.error('node-to-segment contact only for 2d element faces',
+                         ls)
+            (i1,i2)=ELEMENT_FACES[etype][face]
+            segments.append([node_id[cn[i1]],node_id[cn[i2]]])
+        return [penalty,slave_nodes,'nts',segments]
+
+    b.error('master surface %s not defined' %master,l)

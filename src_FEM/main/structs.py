@@ -20,3 +20,8 @@ class mat_param():
 # element struct: containing material property information
 class element():
     pass
+
+
+# contact struct: penalty contact with rigid body
+class contact_param():
+    pass

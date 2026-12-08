@@ -1,0 +1,108 @@
+*HEADING
+line tie (2d): two non-matching meshes coupled at y=1
+** plane strain, lower block [0,2]x[0,1] with 4x2 elements (slave, fine),
+** upper block [0,2]x[1,2] with 3x2 elements (master, coarse).
+** The interface nodes do not match: the slave nodes of the lower block are
+** coupled to the master line of the upper block by a tie constraint
+** (master-slave coupling, surface-to-surface = mortar formulation).
+**
+** Loading: uniform tension p=10 on the top edge (consistent nodal forces),
+** bottom edge supported in y-direction, node 1 fixed in x-direction.
+** Patch test: the exact solution is a homogeneous stress state
+**   sigma_yy = p = 10,  sigma_xx = 0  (plane strain, E=1000, nu=0.3)
+**   u_x = -nu(1+nu)/E p x,  u_y = (1-nu^2)/E p y
+** which is reproduced exactly by the tie in spite of the non-matching mesh.
+** With TYPE=NODE TO SURFACE a small error remains (node-to-surface does not
+** pass the patch test for non-matching meshes).
+**
+** ----------------------------------------------------------------------
+** nodes and elements
+** ----------------------------------------------------------------------
+*NODE
+    1, 0, 0
+    2, 0.5, 0
+    3, 1, 0
+    4, 1.5, 0
+    5, 2, 0
+    6, 0, 0.5
+    7, 0.5, 0.5
+    8, 1, 0.5
+    9, 1.5, 0.5
+   10, 2, 0.5
+   11, 0, 1
+   12, 0.5, 1
+   13, 1, 1
+   14, 1.5, 1
+   15, 2, 1
+   16, 0, 1
+   17, 0.666666666666667, 1
+   18, 1.33333333333333, 1
+   19, 2, 1
+   20, 0, 1.5
+   21, 0.666666666666667, 1.5
+   22, 1.33333333333333, 1.5
+   23, 2, 1.5
+   24, 0, 2
+   25, 0.666666666666667, 2
+   26, 1.33333333333333, 2
+   27, 2, 2
+*ELEMENT, TYPE=CPE4, ELSET=LOWER
+    1, 1, 2, 7, 6
+    2, 2, 3, 8, 7
+    3, 3, 4, 9, 8
+    4, 4, 5, 10, 9
+    5, 6, 7, 12, 11
+    6, 7, 8, 13, 12
+    7, 8, 9, 14, 13
+    8, 9, 10, 15, 14
+*ELEMENT, TYPE=CPE4, ELSET=UPPER
+    9, 16, 17, 21, 20
+   10, 17, 18, 22, 21
+   11, 18, 19, 23, 22
+   12, 20, 21, 25, 24
+   13, 21, 22, 26, 25
+   14, 22, 23, 27, 26
+*ELSET, ELSET=ALL
+LOWER, UPPER
+*NSET, NSET=BOTTOM
+1, 2, 3, 4, 5
+*NSET, NSET=CORNER
+1
+** ----------------------------------------------------------------------
+** tie: slave = top edge of the lower block (face S3 = n3-n4),
+**      master = bottom edge of the upper block (face S1 = n1-n2)
+** ----------------------------------------------------------------------
+*ELSET, ELSET=LOWER_TOP
+5, 6, 7, 8
+*ELSET, ELSET=UPPER_BOTTOM
+9, 10, 11
+*SURFACE, NAME=SLAVE_SURF, TYPE=ELEMENT
+LOWER_TOP, S3
+*SURFACE, NAME=MASTER_SURF, TYPE=ELEMENT
+UPPER_BOTTOM, S1
+*TIE, NAME=INTERFACE, TYPE=SURFACE TO SURFACE, ADJUST=YES
+SLAVE_SURF, MASTER_SURF
+** ----------------------------------------------------------------------
+** material
+** ----------------------------------------------------------------------
+*MATERIAL, NAME=STEEL
+*ELASTIC
+1000, 0.3
+*SOLID SECTION, ELSET=ALL, MATERIAL=STEEL
+** ----------------------------------------------------------------------
+** step: linear ramp of the load over the step time
+** ----------------------------------------------------------------------
+*STEP
+*STATIC
+0.5, 1.0
+*SOLVER CONTROLS
+5, 1.0e-8
+*BOUNDARY
+BOTTOM, 2, 2, 0.0
+CORNER, 1, 1, 0.0
+*CLOAD
+24, 2, 3.33333333333333
+25, 2, 6.66666666666667
+26, 2, 6.66666666666667
+27, 2, 3.33333333333333
+*END STEP

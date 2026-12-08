@@ -22,8 +22,23 @@ from src_FEM.main.tie_constraint import (tie_preprocessing,
                                          tie_transformation, enforce_tie,
                                          tie_forces, project_on_quad)
 from src_FEM.main.structured_mesh import block_2d, block_3d
-from examples.input_tie_2d import input_tie_2d
-from examples.input_tie_3d import input_tie_3d
+from src_FEM.main.read_inp import read_inp, InputError
+
+EXAMPLES = os.path.join(os.path.dirname(__file__), '..', 'examples')
+
+
+def input_tie_2d():
+    return read_inp(os.path.join(EXAMPLES, 'tie_2d.inp'))
+
+
+def input_tie_3d():
+    return read_inp(os.path.join(EXAMPLES, 'tie_3d.inp'))
+
+
+def write_inp(tmp_path, text, name='model.inp'):
+    fn = tmp_path/name
+    fn.write_text(text)
+    return str(fn)
 
 E, NU, P = 1000.0, 0.3, 10.0
 
@@ -34,7 +49,7 @@ def run(inp, ties=None):
      material_number, material, drlt, drltLoad, neum, neumLoad, b_vec,
      loadcurve, solveparameter) = inp[:21]
     if ties is None:
-        ties = inp[21] if len(inp) > 21 else []
+        ties = inp[22]
     tie_constr, X1 = tie_preprocessing(ties, X1, ndm, ndf)
     [elements, solveParam, numallDofs, allDofs, numdrltDofs, drltDofs,
      numneumDofs, neumDofs, numfreeDofs, freeDofs] = input_data(
@@ -65,7 +80,7 @@ def run(inp, ties=None):
 
 
 def with_formulation(inp, formulation):
-    ties = [dict(t) for t in inp[21]]
+    ties = [dict(t) for t in inp[22]]
     for t in ties:
         t['formulation'] = formulation
     return ties
@@ -165,7 +180,7 @@ def test_projection_on_distorted_quad():
 def test_adjust_moves_slave_nodes_onto_master():
     inp = input_tie_2d()
     X1 = np.array(inp[10], dtype=float)
-    ties = [dict(inp[21][0])]
+    ties = [dict(inp[22][0])]
     ties[0]['formulation'] = 'node_to_surface'
     ties[0]['adjust'] = True
     slave = np.unique(ties[0]['slave'])
@@ -178,8 +193,9 @@ def test_adjust_moves_slave_nodes_onto_master():
 def test_position_tolerance_excludes_far_nodes():
     inp = input_tie_2d()
     X1 = np.array(inp[10], dtype=float)
-    ties = [dict(inp[21][0])]
+    ties = [dict(inp[22][0])]
     ties[0]['formulation'] = 'node_to_surface'
+    ties[0]['adjust'] = False
     slave = np.unique(ties[0]['slave'])
     X1[slave[0]-1, 1] -= 0.5             # far away from master
     constr, X1a = tie_preprocessing(ties, X1, 2, 2)
@@ -231,3 +247,90 @@ def test_no_ties_unchanged():
     constr, X1 = tie_preprocessing([], np.zeros((2, 2)), 2, 2)
     assert constr == []
     assert tie_transformation(constr, 2, 2, []) is None
+
+
+###############################################################################
+# input format: *TIE, *SURFACE
+###############################################################################
+def test_read_tie_keyword():
+    ties = input_tie_3d()[22]
+    assert len(ties) == 1
+    t = ties[0]
+    assert t['type'] == 'surface'
+    assert t['formulation'] == 'surface_to_surface'
+    assert t['adjust'] is True
+    assert len(t['master']) == 4 and len(t['slave']) == 9
+    assert all(len(f) == 4 for f in t['master']+t['slave'])
+
+
+TIE_MODEL = """*NODE
+1, 0, 0
+2, 1, 0
+3, 1, 1
+4, 0, 1
+5, 0, 1
+6, 1, 1
+7, 1, 2
+8, 0, 2
+*ELEMENT, TYPE=CPE4, ELSET=ALL
+1, 1, 2, 3, 4
+2, 5, 6, 7, 8
+*SURFACE, NAME=S, TYPE={stype}
+{slave}
+*SURFACE, NAME=M, TYPE=ELEMENT
+2, S1
+*TIE, NAME=T{params}
+S, M
+*MATERIAL, NAME=MAT
+*ELASTIC
+1000, 0.3
+*SOLID SECTION, ELSET=ALL, MATERIAL=MAT
+*STEP
+*STATIC
+1, 1
+*BOUNDARY
+1, 1, 2
+2, 2
+*CLOAD
+7, 2, 1.0
+8, 2, 1.0
+*END STEP
+"""
+
+
+def test_read_tie_node_surface_and_parameters(tmp_path):
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='NODE', slave='3, 4',
+        params=', POSITION TOLERANCE=0.2, ADJUST=NO, TYPE=NODE TO SURFACE'))
+    t = read_inp(fn)[22][0]
+    assert t['type'] == 'line'
+    assert t['formulation'] == 'node_to_surface'
+    assert t['adjust'] is False
+    assert t['position_tolerance'] == pytest.approx(0.2)
+    assert sorted(t['slave']) == [3, 4]
+    assert t['master'] == [[5, 6]]
+    # stacked blocks under tension: both blocks have the same strain
+    u, X1, elements, tie, rsd = run(read_inp(fn))
+    assert u[2*7+1] == pytest.approx(2.0*u[2*3+1])
+
+
+def test_read_tie_errors(tmp_path):
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='ELEMENT', slave='1, S3', params=', TYPE=WRONG'))
+    with pytest.raises(InputError):
+        read_inp(fn)
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='ELEMENT', slave='1, S3', params='').replace('S, M', 'S, X'))
+    with pytest.raises(InputError):
+        read_inp(fn)
+
+
+@pytest.mark.parametrize('example', ['truss_1d', 'L_shape_plane_strain',
+                                     'beam_3d', 'contact_truss_1d',
+                                     'contact_block_2d', 'contact_nts_2d',
+                                     'tie_2d', 'tie_3d'])
+def test_examples_run(example, tmp_path, capsys):
+    sys.path.insert(0, os.path.join(EXAMPLES, '..'))
+    from FEM import fem
+    u = fem(os.path.join(EXAMPLES, example+'.inp'), str(tmp_path))
+    assert np.all(np.isfinite(u))

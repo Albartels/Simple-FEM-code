@@ -27,7 +27,8 @@
 #
 #       (T^T K T) du_I = T^T rsd
 #
-# Usage (see FEM.py and examples/input_tie_2d.py, examples/input_tie_3d.py):
+# Usage (see FEM.py; input via *TIE in .inp files, see read_inp.py and
+# examples/tie_2d.inp, examples/tie_3d.inp):
 #
 #   ties=[{'name':'interface',
 #          'type':'line',              # 'line' (2d or 3d) or 'surface' (3d)
