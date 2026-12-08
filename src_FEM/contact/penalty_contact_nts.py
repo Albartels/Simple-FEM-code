@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+###############################################################################
+# Penalty contact between two deformable bodies in 2d:
+# node-to-segment (NTS) algorithm, frictionless, small strain setting
+# (the contact kinematics is evaluated in the current configuration x=X+u)
+#
+# slave node x_s, master segment x_1 -->> x_2 (linear)
+#   l  = |x_2 - x_1|,   a = (x_2 - x_1)/l          (unit tangent)
+#   n  = (a_2, -a_1)                               (unit outward normal)
+#        -->> master segments have to be ordered counter clockwise around
+#             the master body, such that n points out of the master body
+#   xi = (x_s - x_1) . a / l                       (projection, 0<=xi<=1)
+#   g  = (x_s - x_1) . n                           (normal gap)
+#
+# Contact is active for 0<=xi<=1 and g<0. With the element dof vector
+# u_c=[u_s,u_1,u_2] the following vectors are defined
+#   N  = [ n, -(1-xi) n, -xi n ]
+#   T  = [ a, -(1-xi) a, -xi a ]
+#   N0 = [ 0, -n,         n    ]
+# Variation and linearization of the gap (see e.g. Wriggers, Computational
+# Contact Mechanics):
+#   dg   = N . du
+#   DdG  = -1/l (T x N0 + N0 x T) - g/l^2 N0 x N0
+# Penalty potential Pi_c = 1/2 eps <-g>^2 gives
+#   f_c  = -eps g N                                (residual contribution)
+#   K_c  =  eps ( N x N + g DdG )
+#        =  eps ( N x N - g/l (T x N0 + N0 x T) - g^2/l^2 N0 x N0 )
+#
+# Search: for every slave node all master segments are checked, the segment
+# with 0<=xi<=1 and smallest |g| is taken (global brute force search).
+#
+# Sign convention of the code: rsd = fint + fvol + fsur + fcont, where fint
+# is already defined as negative internal force, and K = -d(rsd)/du.
+#
+# coded by abartels
+###############################################################################
+
+import numpy as np
+
+
+def nts_kinematics(xs,x1,x2):
+    # returns xi, g, l, a, n of slave node xs on master segment x1-x2
+    d=x2-x1
+    l=np.linalg.norm(d)
+    a=d/l
+    n=np.array([a[1],-a[0]])
+    xi=np.dot(xs-x1,a)/l
+    g=np.dot(xs-x1,n)
+    return (xi,g,l,a,n)
+
+
+def nts_element(xs,x1,x2,eps):
+    # contact force vector and stiffness of one NTS contact element
+    # dofs: [u_s,u_1,u_2] (each 2 components)
+    (xi,g,l,a,n)=nts_kinematics(xs,x1,x2)
+    N=np.concatenate([n,-(1.0-xi)*n,-xi*n])
+    T=np.concatenate([a,-(1.0-xi)*a,-xi*a])
+    N0=np.concatenate([np.zeros(2),-n,n])
+
+    fc=-eps*g*N
+    Kc=eps*(np.outer(N,N)-g/l*(np.outer(T,N0)+np.outer(N0,T))
+            -g*g/(l*l)*np.outer(N0,N0))
+    return (fc,Kc,xi,g)
+
+
+def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
+
+    if ndm!=2:
+        raise SystemExit('Error: node-to-segment contact only in 2d')
+
+    eps=contact.penalty
+    x=lambda node: X1[node-1,0:2]+u[[(node-1)*ndf,(node-1)*ndf+1],0]
+    dofs=lambda node: [(node-1)*ndf,(node-1)*ndf+1]
+
+    # current positions of master nodes of all segments
+    segs=contact.master_segments
+
+    gap=np.full(len(contact.slave_nodes),np.nan)
+    seg_active=np.zeros(len(contact.slave_nodes),dtype=int)
+    nactive=0
+
+    for ii,ns in enumerate(contact.slave_nodes):
+        xs=x(ns)
+
+        # search: segment with valid projection and minimal |g|
+        best=None
+        for jj,(n1,n2) in enumerate(segs):
+            if ns==n1 or ns==n2:
+                continue
+            (xi,g,l,a,n)=nts_kinematics(xs,x(n1),x(n2))
+            if 0.0<=xi<=1.0 and (best is None or abs(g)<abs(best[1])):
+                best=(jj,g)
+        if best is None:
+            continue
+
+        jj=best[0]
+        (n1,n2)=segs[jj]
+        gap[ii]=best[1]
+
+        if best[1]<0.0:
+            nactive+=1
+            seg_active[ii]=jj+1
+            (fc,Kc,xi,g)=nts_element(xs,x(n1),x(n2),eps)
+            cdofs=dofs(ns)+dofs(n1)+dofs(n2)
+            fcont[cdofs]+=fc
+            K[np.ix_(cdofs,cdofs)]+=Kc
+
+    contact.gap=gap
+    contact.segment=seg_active
+    contact.nactive=nactive
+
+    return 0
