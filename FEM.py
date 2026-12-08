@@ -23,11 +23,14 @@ from src_FEM.main.help_functions import *
 from src_FEM.main.assembly import *
 from src_FEM.main.solve import *
 from src_FEM.main.output_vtk import *
+from src_FEM.main.tie_constraint import *
 
 # boundary value problems
 from examples.input_ex_truss import *
 from examples.input_3el_plane_strain import *
 from examples.input_beam import *
+from examples.input_tie_2d import *
+from examples.input_tie_3d import *
 
 
 ###############################################################################
@@ -56,6 +59,23 @@ start_time=time.time()
     drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
     solveparameter]=input_3d_beam()
 
+# tie constraints (master-slave coupling of nodes): none for examples 1-3
+ties=[]
+
+# example 4: tie of lines in 2d: two non-matching meshes (plane strain)
+# the slave nodes of the fine mesh are tied to the master line (coarse mesh)
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,ties]=input_tie_2d()
+
+# example 5: tie of surfaces in 3d: two non-matching hexahedral meshes
+# the slave nodes of the fine mesh are tied to the master surface
+#[io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
+#    material_number,material,
+#    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
+#    solveparameter,ties]=input_tie_3d()
+
 ###############################################################################
 # end of defining input
 ###############################################################################
@@ -66,12 +86,19 @@ start_time=time.time()
 # getting input data
 ###############################################################################
 
+# tie constraints: projection of slave nodes onto master lines/surfaces
+# (has to be done before input_data, if slave nodes are adjusted)
+[tie_constr,X1]=tie_preprocessing(ties,X1,ndm,ndf)
+
 [elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
     numneumDofs,neumDofs,numfreeDofs,freeDofs] = input_data(nmat,nel,
     nen,ndm,ndf,nst,nnp,
     material,material_number,connectivity,X1,
     drlt,neum,
     solveparameter)
+
+# tie constraints: transformation matrix u = T u_I (slave dofs eliminated)
+tie=tie_transformation(tie_constr,ndf,nnp,drltDofs)
             
 ###############################################################################
 # end getting input
@@ -104,6 +131,9 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
 
     # insert initial values of solution vector: dirichlet boundary
     u[drltDofs,0]=drltLoad*scale_factor(loadcurve, tot_time)  #for current time  
+    
+    # slave dofs consistent to master dofs: u_s = C u_m
+    enforce_tie(u,tie)
     
     # initializing force vectors: internal, volume, dynamic
     fint=np.zeros(nnp*ndf)
@@ -152,7 +182,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
             +fsur[freeDofs]+fdyn[freeDofs]
         
         [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs, \
-              solveParam.tol,rsd,K,u)
+              solveParam.tol,rsd,K,u,tie)
         
         e_solving_time=time.time()
         #######################################################################
@@ -182,6 +212,9 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
     #
     freac=np.zeros(nnp*ndf)
     freac[drltDofs]=KDF.dot(duF[0])
+    
+    # tie (constraint) forces on slave and master nodes
+    ftie=tie_forces(rsd,tie,nnp*ndf)
 
     solve_time=time.time()
     print('Solution time for %2i. step: %12.8fs'%(step,solve_time-solve_time0))
@@ -191,7 +224,7 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
     ###########################################################################
 
     output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
-        X1,elements,fsur,fvol,fdyn,freac,u)
+        X1,elements,fsur,fvol,fdyn,freac,u,ftie)
 
     ###########################################################################
     # end of writing output -->> .vtk
@@ -238,6 +271,19 @@ while (tot_time<solveParam.stopTime and step<=(solveParam.maxstep-1)):
             output_text+='  %+8.4E' %(fsur[inp*ndf+ii]+fvol[inp*ndf+ii]+\
                                       fdyn[inp*ndf+ii]+freac[inp*ndf+ii])
         print(output_text)    
+    if tie is not None:
+        print('\n'+'*'*72)
+        print('*'*3+' T I E   F O R C E S  (slave and master nodes)')
+        print('*'*72)
+        output_text='  Node'
+        for ii in range(ndf):
+            output_text+='      %1i Force' %(ii+1)
+        print(output_text)
+        for inp in sorted(set(dof//ndf for dof in tie.tieDofs)):
+            output_text='%6i' %(inp+1)
+            for ii in range(ndf):
+                output_text+='  %+8.4E' %ftie[inp*ndf+ii]
+            print(output_text)
     print('\n')
     ###########################################################################
     # end of writing output terminal and file

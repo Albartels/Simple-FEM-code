@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+###############################################################################
+# Tie constraints (master-slave coupling of nodes), comparable to *TIE in
+# Abaqus (node-to-surface formulation).
+#
+# The slave nodes are coupled to a master line (2-noded segments, 2d or 3d)
+# or to a master surface (4-noded bilinear faces, 3d):
+#
+#       u_s = C u_m
+#
+# Two formulations (as in Abaqus):
+#  - 'node_to_surface': every slave node is projected onto the master, the
+#    coefficients are the master shape functions at the projection point
+#       u_s = sum_a N_a(xi) u_a
+#  - 'surface_to_surface' (mortar): the constraint is fulfilled in a weak
+#    (integral) sense over the slave surface
+#       D u_s = M u_m  ->  C = D^{-1} M
+#    D_ij = int N^s_i N^s_j dA,  M_ik = int N^s_i N^m_k dA
+#    This formulation passes the patch test for non-matching meshes.
+#
+# All constraints are collected in a transformation matrix T
+#
+#       u = T u_I        (u_I: independent dofs = all dofs without slave dofs)
+#
+# and the slave dofs are eliminated from the system of equations
+#
+#       (T^T K T) du_I = T^T rsd
+#
+# Usage (see FEM.py and examples/input_tie_2d.py, examples/input_tie_3d.py):
+#
+#   ties=[{'name':'interface',
+#          'type':'line',              # 'line' (2d or 3d) or 'surface' (3d)
+#          'master':[[n1,n2],...],     # master segments / faces (node numbers)
+#          'slave':[[s1,s2],...],      # slave segments / faces (or nodes
+#                                      # for node_to_surface)
+#          'formulation':'surface_to_surface', # or 'node_to_surface'
+#          'position_tolerance':None,  # optional, default: 5% of master size
+#          'adjust':False,             # optional, move slave nodes onto master
+#          'dofs':None}]               # optional, tied dofs e.g. [1,2]
+#
+#   1) tie_constr,X1=tie_preprocessing(ties,X1,ndm,ndf)  -> before input_data
+#   2) tie=tie_transformation(tie_constr,ndf,nnp,drltDofs) -> after input_data
+#   3) enforce_tie(u,tie)            -> after prescribing dirichlet values
+#   4) solve(...,tie=tie)            -> reduced system of equations
+#   5) ftie=tie_forces(rsd,tie)      -> constraint forces after convergence
+#
+# coded by abartels
+###############################################################################
+
+import numpy as np
+import sys
+
+
+# struct for the transformation data
+class tie_data():
+    pass
+
+
+###############################################################################
+# shape functions of the master entities
+###############################################################################
+def shape_line(xi):
+    # 2-noded line element, xi in [-1,1]
+    return np.array([0.5*(1.0-xi), 0.5*(1.0+xi)])
+
+
+def shape_quad(xi, eta):
+    # 4-noded bilinear element, nodes ordered counter-clockwise:
+    # (-1,-1), (1,-1), (1,1), (-1,1)  -> identical to ansatz_function.py
+    N = 0.25*np.array([(1.0-xi)*(1.0-eta),
+                       (1.0+xi)*(1.0-eta),
+                       (1.0+xi)*(1.0+eta),
+                       (1.0-xi)*(1.0+eta)])
+    dN = 0.25*np.array([[-(1.0-eta), -(1.0-xi)],
+                        [ (1.0-eta), -(1.0+xi)],
+                        [ (1.0+eta),  (1.0+xi)],
+                        [-(1.0+eta),  (1.0-xi)]])
+    return N, dN
+
+
+###############################################################################
+# closest point projection of point p onto master entities
+###############################################################################
+def project_on_line(p, Xm):
+    # Xm: [2 x ndm] coordinates of the segment nodes
+    d = Xm[1]-Xm[0]
+    t = np.dot(p-Xm[0], d)/np.dot(d, d)
+    t = min(max(t, 0.0), 1.0)          # clamp onto the segment
+    xi = 2.0*t-1.0
+    N = shape_line(xi)
+    xp = N.dot(Xm)
+    return N, np.array([xi]), xp, np.linalg.norm(p-xp)
+
+
+def project_on_quad(p, Xm, maxiter=25, tol=1.0e-12):
+    # Xm: [4 x 3] coordinates of the face nodes
+    # Newton iteration for minimizing 1/2 |x(xi,eta)-p|^2
+    q = np.zeros(2)
+    for it in range(maxiter):
+        N, dN = shape_quad(q[0], q[1])
+        x = N.dot(Xm)
+        a = dN.T.dot(Xm)                # tangent vectors a_1, a_2 [2 x 3]
+        r = x-p
+        g = a.dot(r)                    # gradient
+        # second derivative x_{,xi eta} of the bilinear map
+        a12 = 0.25*(Xm[0]-Xm[1]+Xm[2]-Xm[3])
+        H = a.dot(a.T)
+        H[0, 1] += np.dot(r, a12)
+        H[1, 0] += np.dot(r, a12)
+        dq = np.linalg.solve(H, -g)
+        q += dq
+        if np.linalg.norm(dq) < tol:
+            break
+    # clamp onto the face (projection outside of the face)
+    q = np.clip(q, -1.0, 1.0)
+    N, dN = shape_quad(q[0], q[1])
+    xp = N.dot(Xm)
+    return N, q, xp, np.linalg.norm(p-xp)
+
+
+###############################################################################
+# numerical integration rules for the mortar (surface-to-surface) coupling
+###############################################################################
+# 3-point Gauss rule on [-1,1] (exact up to degree 5)
+GP_LINE = np.array([-np.sqrt(0.6), 0.0, np.sqrt(0.6)])
+GW_LINE = np.array([5.0/9.0, 8.0/9.0, 5.0/9.0])
+
+# 7-point rule on the unit triangle (exact up to degree 5), area weights
+_a1 = (6.0-np.sqrt(15.0))/21.0
+_a2 = (6.0+np.sqrt(15.0))/21.0
+_w1 = (155.0-np.sqrt(15.0))/1200.0
+_w2 = (155.0+np.sqrt(15.0))/1200.0
+GP_TRI = np.array([[1.0/3.0, 1.0/3.0],
+                   [_a1, _a1], [1.0-2.0*_a1, _a1], [_a1, 1.0-2.0*_a1],
+                   [_a2, _a2], [1.0-2.0*_a2, _a2], [_a2, 1.0-2.0*_a2]])
+GW_TRI = np.array([9.0/40.0, _w1, _w1, _w1, _w2, _w2, _w2])  # sum = 1
+
+
+def polygon_area(P):
+    # signed area of a 2d polygon (counter-clockwise > 0)
+    x, y = P[:, 0], P[:, 1]
+    return 0.5*np.sum(x*np.roll(y, -1)-np.roll(x, -1)*y)
+
+
+def clip_polygon(subject, clip):
+    # Sutherland-Hodgman: clip polygon 'subject' with the convex polygon
+    # 'clip' (both counter-clockwise, 2d)
+    out = [p for p in subject]
+    nc = len(clip)
+    for ii in range(nc):
+        if len(out) == 0:
+            break
+        a, b = clip[ii], clip[(ii+1) % nc]
+        inside = lambda p: ((b[0]-a[0])*(p[1]-a[1])
+                            -(b[1]-a[1])*(p[0]-a[0])) >= -1.0e-14
+        def intersect(p, q):
+            dp, dq = p-a, q-a
+            e = b-a
+            cp = e[0]*dp[1]-e[1]*dp[0]
+            cq = e[0]*dq[1]-e[1]*dq[0]
+            return p+(q-p)*cp/(cp-cq)
+        inp = out
+        out = []
+        for jj in range(len(inp)):
+            p, q = inp[jj-1], inp[jj]
+            if inside(q):
+                if not inside(p):
+                    out.append(intersect(p, q))
+                out.append(q)
+            elif inside(p):
+                out.append(intersect(p, q))
+    return np.array(out)
+
+
+###############################################################################
+# coupling coefficients: node-to-surface (point-wise projection)
+###############################################################################
+def coupling_node_to_surface(X1, ndm, master, slave_nodes, project, postol,
+                             adjust, name):
+    # returns {slave_node: (master_nodes, coefficients)}
+    coupling = {}
+    for s in slave_nodes:
+        p = X1[s-1, :ndm]
+        best = None
+        for m in master:
+            N, q, xp, dist = project(p, X1[m-1, :ndm])
+            if best is None or dist < best[3]-1.0e-14:
+                best = (m, N, xp, dist)
+        m, N, xp, dist = best
+        if dist > postol:
+            print('Warning: tie %s: node %i not tied, distance %8.4E'
+                  ' > position tolerance %8.4E' % (name, s, dist, postol))
+            continue
+        if adjust:
+            X1[s-1, :ndm] = xp
+        coupling[s] = (list(m), list(N))
+    return coupling
+
+
+###############################################################################
+# coupling coefficients: surface-to-surface (mortar method)
+#   D_ij = int_overlap N^s_i N^s_j dA,   M_ik = int_overlap N^s_i N^m_k dA
+#   D u_s = M u_m   ->   u_s = D^{-1} M u_m = C u_m
+# Integration over the overlap of slave and master segments/faces
+# (segment-based integration), therefore constant stresses are transferred
+# exactly across non-matching meshes (patch test).
+###############################################################################
+def mortar_line(Xs, Xm, ndm, postol):
+    # contributions of one slave segment Xs and one master segment Xm
+    # returns D [2x2], M [2x2] or None (no overlap)
+    t = Xs[1]-Xs[0]
+    Ls = np.linalg.norm(t)
+    # master nodes projected onto the slave line: local coordinate xi_s
+    xis = [2.0*np.dot(Xm[a]-Xs[0], t)/Ls**2-1.0 for a in range(2)]
+    lo = max(-1.0, min(xis))
+    hi = min(1.0, max(xis))
+    if hi-lo <= 1.0e-12:
+        return None
+    D = np.zeros((2, 2))
+    M = np.zeros((2, 2))
+    for g, w in zip(GP_LINE, GW_LINE):
+        xi = 0.5*(lo+hi)+0.5*(hi-lo)*g
+        Ns = shape_line(xi)
+        x = Ns.dot(Xs)
+        Nm, qm, xp, dist = project_on_line(x, Xm)
+        if dist > postol:
+            return None
+        dA = w*0.5*(hi-lo)*0.5*Ls
+        D += np.outer(Ns, Ns)*dA
+        M += np.outer(Ns, Nm)*dA
+    return D, M
+
+
+def mortar_quad(Xs, Xm, postol):
+    # contributions of one slave face Xs and one master face Xm (3d)
+    # returns D [4x4], M [4x4] or None (no overlap)
+    # auxiliary plane of the slave face
+    c = np.mean(Xs, axis=0)
+    n = np.cross(Xs[2]-Xs[0], Xs[3]-Xs[1])
+    n /= np.linalg.norm(n)
+    e1 = Xs[1]-Xs[0]
+    e1 -= np.dot(e1, n)*n
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1)
+    to2d = lambda X: np.array([[np.dot(x-c, e1), np.dot(x-c, e2)] for x in X])
+    Ps = to2d(Xs)
+    Pm = to2d(Xm)
+    if polygon_area(Ps) < 0.0:
+        Ps = Ps[::-1]
+    if polygon_area(Pm) < 0.0:
+        Pm = Pm[::-1]
+    # overlap polygon
+    P = clip_polygon(Pm, Ps)
+    if len(P) < 3 or polygon_area(P) <= 1.0e-14*abs(polygon_area(Ps)):
+        return None
+    D = np.zeros((4, 4))
+    M = np.zeros((4, 4))
+    # triangulation of the (convex) overlap polygon around its center
+    pc = np.mean(P, axis=0)
+    for ii in range(len(P)):
+        T3 = np.array([pc, P[ii], P[(ii+1) % len(P)]])
+        At = abs(polygon_area(T3))
+        if At <= 0.0:
+            continue
+        for g, w in zip(GP_TRI, GW_TRI):
+            p2 = T3[0]+g[0]*(T3[1]-T3[0])+g[1]*(T3[2]-T3[0])
+            x = c+p2[0]*e1+p2[1]*e2
+            Ns, qs, xs, ds = project_on_quad(x, Xs)
+            Nm, qm, xm, dm = project_on_quad(x, Xm)
+            if dm > postol+ds:
+                return None
+            dA = w*At
+            D += np.outer(Ns, Ns)*dA
+            M += np.outer(Ns, Nm)*dA
+    return D, M
+
+
+def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
+                                slave_nodes, postol, adjust, name):
+    # returns {slave_node: (master_nodes, coefficients)}
+    if adjust:
+        project = project_on_line if ttype == 'line' else project_on_quad
+        coupling_node_to_surface(X1, ndm, master, slave_nodes, project,
+                                 postol, True, name)
+
+    snodes = list(slave_nodes)
+    mnodes = sorted(set(master.flatten()))
+    sidx = {s: ii for ii, s in enumerate(snodes)}
+    midx = {m: ii for ii, m in enumerate(mnodes)}
+    D = np.zeros((len(snodes), len(snodes)))
+    M = np.zeros((len(snodes), len(mnodes)))
+
+    for se in slave_ent:
+        Xs = X1[se-1, :ndm]
+        for me in master:
+            Xm = X1[me-1, :ndm]
+            if ttype == 'line':
+                res = mortar_line(Xs, Xm, ndm, postol)
+            else:
+                res = mortar_quad(Xs, Xm, postol)
+            if res is None:
+                continue
+            De, Me = res
+            for a, sa in enumerate(se):
+                if sa not in sidx:
+                    continue
+                for b, sb in enumerate(se):
+                    if sb in sidx:
+                        D[sidx[sa], sidx[sb]] += De[a, b]
+                for k, mk in enumerate(me):
+                    M[sidx[sa], midx[mk]] += Me[a, k]
+
+    # slave nodes without overlap to the master are not tied
+    dmax = np.max(np.abs(np.diag(D))) if len(snodes) > 0 else 0.0
+    active = [ii for ii in range(len(snodes)) if D[ii, ii] > 1.0e-10*dmax]
+    for ii in range(len(snodes)):
+        if ii not in active:
+            print('Warning: tie %s: node %i not tied, no overlap with master'
+                  % (name, snodes[ii]))
+    if len(active) == 0:
+        return {}
+
+    C = np.linalg.solve(D[np.ix_(active, active)], M[active, :])
+
+    coupling = {}
+    for row, ii in enumerate(active):
+        cols = np.nonzero(np.abs(C[row]) > 1.0e-12)[0]
+        coupling[snodes[ii]] = ([mnodes[k] for k in cols],
+                                [C[row, k] for k in cols])
+    return coupling
+
+
+###############################################################################
+# 1) preprocessing: coupling coefficients for every slave node
+###############################################################################
+def tie_preprocessing(ties, X1, ndm, ndf):
+    # returns a list of constraints: [slave_dof, [master_dofs], [coeffs]]
+    # and the (optionally adjusted) coordinates X1
+
+    X1 = np.array(X1, dtype=float)
+    constraints = []
+    if ties is None or len(ties) == 0:
+        return constraints, X1
+
+    print('\n'+'*'*72)
+    print('*'*3+' T I E   C O N S T R A I N T S')
+    print('*'*72)
+
+    slaved_nodes = set()
+
+    for it, tie in enumerate(ties):
+        name = tie.get('name', 'tie_'+str(it+1))
+        ttype = tie.get('type', 'surface')
+        formulation = tie.get('formulation', 'node_to_surface')
+        master = np.atleast_2d(np.array(tie['master'], dtype=int))
+        slave = np.array(tie['slave'], dtype=int)
+        adjust = tie.get('adjust', False)
+        dofs = tie.get('dofs', None)
+        if dofs is None:
+            dofs = list(range(1, ndf+1))
+
+        if ttype == 'line':
+            nme = 2
+            if master.shape[1] != nme:
+                sys.exit('Tie '+name+': line master needs 2-noded segments')
+            project = project_on_line
+            # typical size: segment length
+            hsize = np.mean([np.linalg.norm(X1[m[1]-1]-X1[m[0]-1])
+                             for m in master])
+        elif ttype == 'surface':
+            nme = 4
+            if ndm != 3 or master.shape[1] != nme:
+                sys.exit('Tie '+name+': surface master needs 4-noded faces'
+                         ' in 3d')
+            project = project_on_quad
+            # typical size: face diagonal (as in Abaqus)
+            hsize = np.mean([np.linalg.norm(X1[m[2]-1]-X1[m[0]-1])
+                             for m in master])
+        else:
+            sys.exit('Tie '+name+': unknown type '+str(ttype))
+
+        postol = tie.get('position_tolerance', None)
+        if postol is None:
+            postol = 0.05*hsize
+
+        # slave nodes: nodes of the master entity or already slaved nodes
+        # are excluded
+        master_nodes = set(master.flatten())
+        slave_nodes = []
+        for s in np.unique(slave.flatten()):
+            if s in master_nodes:
+                continue
+            if s in slaved_nodes:
+                print('Warning: tie %s: node %i is already a slave node'
+                      ' -> ignored' % (name, s))
+                continue
+            slave_nodes.append(s)
+
+        if formulation == 'node_to_surface':
+            coupling = coupling_node_to_surface(X1, ndm, master, slave_nodes,
+                                                project, postol, adjust, name)
+        elif formulation == 'surface_to_surface':
+            if slave.ndim != 2 or slave.shape[1] != nme:
+                sys.exit('Tie '+name+': surface_to_surface needs slave '
+                         'segments/faces with %i nodes' % nme)
+            coupling = coupling_surface_to_surface(X1, ndm, ttype, master,
+                                                   slave, slave_nodes,
+                                                   postol, adjust, name)
+        else:
+            sys.exit('Tie '+name+': unknown formulation '+str(formulation))
+
+        # coupling u_s,d = sum_a C_a u_a,d for every tied dof d
+        for s, (mnodes, coeffs) in coupling.items():
+            for d in dofs:
+                sdof = (s-1)*ndf+d-1
+                mdofs = [(a-1)*ndf+d-1 for a in mnodes]
+                constraints.append([sdof, mdofs, list(coeffs)])
+            slaved_nodes.add(s)
+
+        print('Tie %-12s type: %-8s %-19s slave nodes tied: %4i / %4i'
+              '   position tolerance: %8.4E'
+              % (name, ttype, formulation, len(coupling), len(slave_nodes),
+                 postol))
+    print('')
+
+    return constraints, X1
+
+
+###############################################################################
+# 2) transformation matrix T: u = T u_I
+###############################################################################
+def tie_transformation(constraints, ndf, nnp, drltDofs, coeff_tol=1.0e-12):
+
+    if constraints is None or len(constraints) == 0:
+        return None
+
+    nall = ndf*nnp
+    drltSet = set(drltDofs)
+
+    # dependency matrix A: row of slave dof contains the coefficients
+    A = np.identity(nall)
+    slaveDofs = []
+    for sdof, mdofs, coeffs in constraints:
+        if sdof in drltSet:
+            # overconstraint: dirichlet condition wins (like Abaqus)
+            print('Warning: slave dof %i (node %i, dof %i) has a dirichlet'
+                  ' condition -> tie removed' % (sdof, sdof//ndf+1,
+                                                 sdof % ndf+1))
+            continue
+        A[sdof, sdof] = 0.0
+        for mdof, c in zip(mdofs, coeffs):
+            if abs(c) > coeff_tol:
+                A[sdof, mdof] += c
+        slaveDofs.append(sdof)
+
+    if len(slaveDofs) == 0:
+        return None
+
+    # resolve chained constraints (master dof is slave of another tie)
+    T = A.copy()
+    for ii in range(len(slaveDofs)+1):
+        if not np.any(np.abs(T[:, slaveDofs]) > coeff_tol):
+            break
+        T = A.dot(T)
+    else:
+        sys.exit('Error: cyclic tie constraints (slave depends on itself)')
+
+    slaveSet = set(slaveDofs)
+    indepDofs = [ii for ii in range(nall) if ii not in slaveSet]
+    freeIndepDofs = [ii for ii in indepDofs if ii not in drltSet]
+
+    tie = tie_data()
+    tie.slaveDofs = slaveDofs
+    tie.indepDofs = indepDofs
+    tie.freeIndepDofs = freeIndepDofs
+    tie.T = T[:, indepDofs]              # [nall x nindep]
+    tie.TF = T[:, freeIndepDofs]         # [nall x nfree]: free increments
+    tie.Ts = T[np.ix_(slaveDofs, indepDofs)]
+    # dofs participating in a tie (slaves and their masters)
+    masterCols = np.nonzero(np.any(np.abs(tie.Ts) > coeff_tol, axis=0))[0]
+    tie.tieDofs = sorted(slaveSet | {indepDofs[jj] for jj in masterCols})
+
+    print('Tie: %i slave dofs eliminated, %i independent dofs remaining\n'
+          % (len(slaveDofs), len(freeIndepDofs)))
+
+    return tie
+
+
+###############################################################################
+# 3) consistent displacement field: u_s = C u_m
+###############################################################################
+def enforce_tie(u, tie):
+    if tie is None:
+        return u
+    u[tie.slaveDofs, 0] = tie.Ts.dot(u[tie.indepDofs, 0])
+    return u
+
+
+###############################################################################
+# 5) constraint (tie) forces after convergence
+###############################################################################
+def tie_forces(rsd, tie, nall):
+    # in equilibrium: rsd + f_tie = 0 at all dofs of the tie,
+    # with T^T f_tie = 0 (forces on slave and master side are in balance)
+    ftie = np.zeros(nall)
+    if tie is None:
+        return ftie
+    ftie[tie.tieDofs] = -rsd[tie.tieDofs]
+    return ftie
