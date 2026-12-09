@@ -16,7 +16,7 @@ import numpy as np
 from src_FEM.main.create_unstructuredgrid_vtk import *
 
 def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
-        X1,elements,fsur,fvol,fdyn,freac,u,fcont=None,ftie=None):
+        X1,elements,fsur,fvol,fdyn,freac,u,fcont=None,ftie=None,rot=None):
     
     # in this routine only writing data into files
     # point, elements and connectivity is managed by 
@@ -56,10 +56,10 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     fcont_data=vtk.vtkDoubleArray()
     fcont_data.SetName('F_contact')
     fcont_data.SetNumberOfComponents(3)
-    # tie (constraint) forces: only written if tie constraints are defined
+    # constraint forces: only written if ties/couplings are defined
     if ftie is not None:
         ftie_data=vtk.vtkDoubleArray()
-        ftie_data.SetName('F_tie')
+        ftie_data.SetName('F_constraint')
         ftie_data.SetNumberOfComponents(3)
         for inp in range(nnp):
             fn=[0.0,0.0,0.0]
@@ -136,6 +136,14 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     unstructuredGrid.GetPointData().AddArray(fcont_data)
     if ftie is not None:
         unstructuredGrid.GetPointData().AddArray(ftie_data)
+    # rotations of the coupling reference nodes (zero at all other nodes)
+    if rot is not None:
+        rot_data=vtk.vtkDoubleArray()
+        rot_data.SetName('Rotation')
+        rot_data.SetNumberOfComponents(3)
+        for inp in range(nnp):
+            rot_data.InsertNextTuple3(rot[inp,0],rot[inp,1],rot[inp,2])
+        unstructuredGrid.GetPointData().AddArray(rot_data)
     unstructuredGrid.GetCellData().AddArray(mat_data)
     unstructuredGrid.GetCellData().AddArray(volume_data)
     unstructuredGrid.GetCellData().AddArray(stress_data)

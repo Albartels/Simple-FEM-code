@@ -58,18 +58,54 @@ def output_contact(ndm,ndf,contact,fcont):
     return 0
 
 
-def output_tie(ndf,tie,ftie):
+def output_tie(ndf,nnp,tie,ftie):
 
-    # tie (constraint) forces on the slave and master nodes
+    # constraint forces (ties, couplings) on the dependent and master nodes
     print('\n'+'*'*72)
-    print('*'*3+' T I E   F O R C E S  (slave and master nodes)')
+    print('*'*3+' C O N S T R A I N T   F O R C E S  (tie / coupling nodes)')
     print('*'*72)
     text='  Node'
     for ii in range(ndf):
         text+='      %1i Force' %(ii+1)
     print(text)
-    for inp in sorted(set(dof//ndf for dof in tie.tieDofs)):
+    for inp in sorted(set(dof//ndf for dof in tie.tieDofs if dof<nnp*ndf)):
         text='%6i' %(inp+1)
         for ii in range(ndf):
             text+='  %+8.4E' %ftie[inp*ndf+ii]
         print(text)
+
+
+def output_reference_nodes(ndm,ndf,couplings,rotdofs,u,forces,ftie):
+
+    # displacements, rotations and forces/moments (load + reaction) of the
+    # coupling reference nodes
+    rot=[6] if ndm==2 else [4,5,6]
+    print('\n'+'*'*72)
+    print('*'*3+' R E F E R E N C E   N O D E S  (couplings)')
+    print('*'*72)
+    text='  Node  Coupling      Type        '
+    for ii in range(ndm):
+        text+='      %1i Displ' %(ii+1)
+    for d in rot:
+        text+='   %1i Rotation' %d
+    for ii in range(ndm):
+        text+='      %1i Force' %(ii+1)
+    for d in rot:
+        text+='     %1i Moment' %d
+    print(text)
+    for c in couplings:
+        R=c['ref_node']
+        text='%6i  %-12s  %-12s' %(R,c['name'][:12],c['type'])
+        for ii in range(ndm):
+            text+='  %+8.4E' %u[(R-1)*ndf+ii]
+        for d in rot:
+            text+=('  %+8.4E' %u[rotdofs[(R,d)]]) if (R,d) in rotdofs \
+                else '          --'
+        for ii in range(ndm):
+            text+='  %+8.4E' %forces[(R-1)*ndf+ii]
+        for d in rot:
+            text+=('  %+8.4E' %forces[rotdofs[(R,d)]]) if (R,d) in rotdofs \
+                else '          --'
+        print(text)
+    print('  (Force/Moment: applied load + reaction at the reference node)')
+    print('\n')

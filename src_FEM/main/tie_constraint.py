@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 ###############################################################################
 # Tie constraints (master-slave coupling of nodes), comparable to *TIE in
-# Abaqus (node-to-surface formulation).
+# Abaqus, and the elimination of all linear constraints u_s = C u_m (ties and
+# couplings, see coupling_constraint.py).
 #
 # The slave nodes are coupled to a master line (2-noded segments, 2d or 3d)
 # or to a master surface (4-noded bilinear faces, 3d):
@@ -41,7 +42,8 @@
 #          'dofs':None}]               # optional, tied dofs e.g. [1,2]
 #
 #   1) tie_constr,X1=tie_preprocessing(ties,X1,ndm,ndf)  -> before input_data
-#   2) tie=tie_transformation(tie_constr,ndf,nnp,drltDofs) -> after input_data
+#   2) tie=tie_transformation(constr,ndf,nnp,drltDofs,nall) -> after input_data
+#      (constr: tie and coupling constraints)
 #   3) enforce_tie(u,tie)            -> after prescribing dirichlet values
 #   4) solve(...,tie=tie)            -> reduced system of equations
 #   5) ftie=tie_forces(rsd,tie)      -> constraint forces after convergence
@@ -416,7 +418,9 @@ def tie_preprocessing(ties, X1, ndm, ndf):
             for d in dofs:
                 sdof = (s-1)*ndf+d-1
                 mdofs = [(a-1)*ndf+d-1 for a in mnodes]
-                constraints.append([sdof, mdofs, list(coeffs)])
+                constraints.append([sdof, mdofs, list(coeffs),
+                                    {'name': name, 'kind': 'tie',
+                                     'node': s, 'dof': d}])
             slaved_nodes.add(s)
 
         print('Tie %-12s type: %-8s %-19s slave nodes tied: %4i / %4i'
@@ -430,25 +434,69 @@ def tie_preprocessing(ties, X1, ndm, ndf):
 
 ###############################################################################
 # 2) transformation matrix T: u = T u_I
+#    constraints: [slave dof, [master dofs], [coefficients] (, info)]
+#    info: {'name','kind' ('tie','kinematic','distributing'),'node','dof'}
 ###############################################################################
-def tie_transformation(constraints, ndf, nnp, drltDofs, coeff_tol=1.0e-12):
+def describe(info, sdof, ndf):
+    if info is None:
+        return 'node %i, dof %i' % (sdof//ndf+1, sdof % ndf+1)
+    return '%s %s: node %i, dof %i' % (info['kind'], info['name'],
+                                        info['node'], info['dof'])
+
+
+def tie_transformation(constraints, ndf, nnp, drltDofs, nall=None,
+                       coeff_tol=1.0e-12):
 
     if constraints is None or len(constraints) == 0:
         return None
 
-    nall = ndf*nnp
+    if nall is None:
+        nall = ndf*nnp
     drltSet = set(drltDofs)
 
     # dependency matrix A: row of slave dof contains the coefficients
     A = np.identity(nall)
     slaveDofs = []
-    for sdof, mdofs, coeffs in constraints:
+    owner = {}
+    for con in constraints:
+        sdof, mdofs, coeffs = con[:3]
+        info = con[3] if len(con) > 3 else None
+        kind = info['kind'] if info is not None else 'tie'
+        if sdof in owner:
+            label = lambda i: 'constraint' if i is None else \
+                '%s %s' % (i['kind'], i['name'])
+            sys.exit('Error: %s is dependent in two constraints (%s and %s): '
+                     'a node can only be the dependent node of one '
+                     'constraint' % (describe(None, sdof, ndf) if info is None
+                                     else 'node %i, dof %i' % (info['node'],
+                                                               info['dof']),
+                                     label(owner[sdof]), label(info)))
         if sdof in drltSet:
-            # overconstraint: dirichlet condition wins (like Abaqus)
-            print('Warning: slave dof %i (node %i, dof %i) has a dirichlet'
-                  ' condition -> tie removed' % (sdof, sdof//ndf+1,
-                                                 sdof % ndf+1))
-            continue
+            if kind == 'tie':
+                # overconstraint: dirichlet condition wins (like Abaqus)
+                print('Warning: slave dof (%s) has a dirichlet condition '
+                      '-> tie removed for this dof'
+                      % describe(info, sdof, ndf))
+                continue
+            elif kind == 'kinematic':
+                sys.exit('Error: boundary condition on a coupling node of a '
+                         'kinematic coupling (%s): the coupling nodes follow '
+                         'the reference node, prescribe the boundary '
+                         'condition at the reference node'
+                         % describe(info, sdof, ndf))
+            elif kind == 'distributing':
+                sys.exit('Error: boundary condition at the reference node of '
+                         'a distributing coupling (%s): the reference node is '
+                         'the dependent node (weighted average of the '
+                         'coupling nodes), prescribed displacements/rotations '
+                         'would require Lagrange multipliers (not '
+                         'implemented). Use a kinematic coupling or prescribe '
+                         'the boundary condition on the coupling nodes'
+                         % describe(info, sdof, ndf))
+            else:
+                sys.exit('Error: boundary condition on dependent dof (%s)'
+                         % describe(info, sdof, ndf))
+        owner[sdof] = info
         A[sdof, sdof] = 0.0
         for mdof, c in zip(mdofs, coeffs):
             if abs(c) > coeff_tol:
@@ -458,34 +506,45 @@ def tie_transformation(constraints, ndf, nnp, drltDofs, coeff_tol=1.0e-12):
     if len(slaveDofs) == 0:
         return None
 
-    # resolve chained constraints (master dof is slave of another tie)
+    # resolve chained constraints (master dof is slave of another constraint)
     T = A.copy()
     for ii in range(len(slaveDofs)+1):
         if not np.any(np.abs(T[:, slaveDofs]) > coeff_tol):
             break
         T = A.dot(T)
     else:
-        sys.exit('Error: cyclic tie constraints (slave depends on itself)')
+        sys.exit('Error: cyclic constraints (a dependent dof depends on '
+                 'itself, e.g. two couplings/ties referring to each other)')
 
     slaveSet = set(slaveDofs)
     indepDofs = [ii for ii in range(nall) if ii not in slaveSet]
     freeIndepDofs = [ii for ii in indepDofs if ii not in drltSet]
 
     tie = tie_data()
+    tie.nall = nall
     tie.slaveDofs = slaveDofs
     tie.indepDofs = indepDofs
+    tie.indepPos = {dof: ii for ii, dof in enumerate(indepDofs)}
     tie.freeIndepDofs = freeIndepDofs
     tie.T = T[:, indepDofs]              # [nall x nindep]
     tie.TF = T[:, freeIndepDofs]         # [nall x nfree]: free increments
     tie.Ts = T[np.ix_(slaveDofs, indepDofs)]
-    # dofs participating in a tie (slaves and their masters)
+    # dofs participating in a constraint (slaves and their masters)
     masterCols = np.nonzero(np.any(np.abs(tie.Ts) > coeff_tol, axis=0))[0]
     tie.tieDofs = sorted(slaveSet | {indepDofs[jj] for jj in masterCols})
+    tie.dof_name = None                  # optional: function for messages
 
-    print('Tie: %i slave dofs eliminated, %i independent dofs remaining\n'
-          % (len(slaveDofs), len(freeIndepDofs)))
+    print('Constraints: %i dependent dofs eliminated, %i independent free '
+          'dofs remaining\n' % (len(slaveDofs), len(freeIndepDofs)))
 
     return tie
+
+
+def constraint_reactions(r, tie, drltDofs):
+    # reaction forces at dirichlet dofs (always independent dofs):
+    # equilibrium of the reduced system  freac = -(T^T r)_D
+    rr = tie.T.T.dot(r)
+    return -rr[[tie.indepPos[d] for d in drltDofs]]
 
 
 ###############################################################################

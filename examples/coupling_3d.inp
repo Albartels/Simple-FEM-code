@@ -1,0 +1,169 @@
+*HEADING
+couplings (3d): beam with an end plate (RBE2, prescribed twist) and a load introduced by a bracket (RBE3)
+** beam 4 x 1 x 1, 8x2x2 C3D8 elements, E=1000, nu=0.3, left end clamped
+**
+** right end: *COUPLING with *KINEMATIC (RBE2) to reference node 82 at
+**            (4, 0.5, 0.5), all dofs 1-6. The reference node is fixed in
+**            dofs 1-3, 5, 6 and rotated by 0.01 about the beam axis (dof 4):
+**            the end face is twisted as a rigid plate (torsion), the reaction
+**            moment M4 at the reference node is the torque.
+** mid span: *COUPLING with *DISTRIBUTING (RBE3) to reference node 83 at
+**            (2, 0.5, 1.5), i.e. 0.5 above the top surface (like a bracket),
+**            on the top faces with 1.5 <= x <= 2.5. The force F1 = 0.5,
+**            F3 = -1 at the reference node is distributed onto the top
+**            surface including the moment of the offset (0.5*0.5 about y).
+**
+*NODE
+    1, 0, 0, 0
+    2, 0.5, 0, 0
+    3, 1, 0, 0
+    4, 1.5, 0, 0
+    5, 2, 0, 0
+    6, 2.5, 0, 0
+    7, 3, 0, 0
+    8, 3.5, 0, 0
+    9, 4, 0, 0
+   10, 0, 0.5, 0
+   11, 0.5, 0.5, 0
+   12, 1, 0.5, 0
+   13, 1.5, 0.5, 0
+   14, 2, 0.5, 0
+   15, 2.5, 0.5, 0
+   16, 3, 0.5, 0
+   17, 3.5, 0.5, 0
+   18, 4, 0.5, 0
+   19, 0, 1, 0
+   20, 0.5, 1, 0
+   21, 1, 1, 0
+   22, 1.5, 1, 0
+   23, 2, 1, 0
+   24, 2.5, 1, 0
+   25, 3, 1, 0
+   26, 3.5, 1, 0
+   27, 4, 1, 0
+   28, 0, 0, 0.5
+   29, 0.5, 0, 0.5
+   30, 1, 0, 0.5
+   31, 1.5, 0, 0.5
+   32, 2, 0, 0.5
+   33, 2.5, 0, 0.5
+   34, 3, 0, 0.5
+   35, 3.5, 0, 0.5
+   36, 4, 0, 0.5
+   37, 0, 0.5, 0.5
+   38, 0.5, 0.5, 0.5
+   39, 1, 0.5, 0.5
+   40, 1.5, 0.5, 0.5
+   41, 2, 0.5, 0.5
+   42, 2.5, 0.5, 0.5
+   43, 3, 0.5, 0.5
+   44, 3.5, 0.5, 0.5
+   45, 4, 0.5, 0.5
+   46, 0, 1, 0.5
+   47, 0.5, 1, 0.5
+   48, 1, 1, 0.5
+   49, 1.5, 1, 0.5
+   50, 2, 1, 0.5
+   51, 2.5, 1, 0.5
+   52, 3, 1, 0.5
+   53, 3.5, 1, 0.5
+   54, 4, 1, 0.5
+   55, 0, 0, 1
+   56, 0.5, 0, 1
+   57, 1, 0, 1
+   58, 1.5, 0, 1
+   59, 2, 0, 1
+   60, 2.5, 0, 1
+   61, 3, 0, 1
+   62, 3.5, 0, 1
+   63, 4, 0, 1
+   64, 0, 0.5, 1
+   65, 0.5, 0.5, 1
+   66, 1, 0.5, 1
+   67, 1.5, 0.5, 1
+   68, 2, 0.5, 1
+   69, 2.5, 0.5, 1
+   70, 3, 0.5, 1
+   71, 3.5, 0.5, 1
+   72, 4, 0.5, 1
+   73, 0, 1, 1
+   74, 0.5, 1, 1
+   75, 1, 1, 1
+   76, 1.5, 1, 1
+   77, 2, 1, 1
+   78, 2.5, 1, 1
+   79, 3, 1, 1
+   80, 3.5, 1, 1
+   81, 4, 1, 1
+*NODE, NSET=RP_PLATE
+   82, 4, 0.5, 0.5
+*NODE, NSET=RP_BRACKET
+   83, 2, 0.5, 1.5
+*ELEMENT, TYPE=C3D8, ELSET=BEAM
+    1, 1, 2, 11, 10, 28, 29, 38, 37
+    2, 2, 3, 12, 11, 29, 30, 39, 38
+    3, 3, 4, 13, 12, 30, 31, 40, 39
+    4, 4, 5, 14, 13, 31, 32, 41, 40
+    5, 5, 6, 15, 14, 32, 33, 42, 41
+    6, 6, 7, 16, 15, 33, 34, 43, 42
+    7, 7, 8, 17, 16, 34, 35, 44, 43
+    8, 8, 9, 18, 17, 35, 36, 45, 44
+    9, 10, 11, 20, 19, 37, 38, 47, 46
+   10, 11, 12, 21, 20, 38, 39, 48, 47
+   11, 12, 13, 22, 21, 39, 40, 49, 48
+   12, 13, 14, 23, 22, 40, 41, 50, 49
+   13, 14, 15, 24, 23, 41, 42, 51, 50
+   14, 15, 16, 25, 24, 42, 43, 52, 51
+   15, 16, 17, 26, 25, 43, 44, 53, 52
+   16, 17, 18, 27, 26, 44, 45, 54, 53
+   17, 28, 29, 38, 37, 55, 56, 65, 64
+   18, 29, 30, 39, 38, 56, 57, 66, 65
+   19, 30, 31, 40, 39, 57, 58, 67, 66
+   20, 31, 32, 41, 40, 58, 59, 68, 67
+   21, 32, 33, 42, 41, 59, 60, 69, 68
+   22, 33, 34, 43, 42, 60, 61, 70, 69
+   23, 34, 35, 44, 43, 61, 62, 71, 70
+   24, 35, 36, 45, 44, 62, 63, 72, 71
+   25, 37, 38, 47, 46, 64, 65, 74, 73
+   26, 38, 39, 48, 47, 65, 66, 75, 74
+   27, 39, 40, 49, 48, 66, 67, 76, 75
+   28, 40, 41, 50, 49, 67, 68, 77, 76
+   29, 41, 42, 51, 50, 68, 69, 78, 77
+   30, 42, 43, 52, 51, 69, 70, 79, 78
+   31, 43, 44, 53, 52, 70, 71, 80, 79
+   32, 44, 45, 54, 53, 71, 72, 81, 80
+*NSET, NSET=CLAMPED
+1, 10, 19, 28, 37, 46, 55, 64, 73
+*ELSET, ELSET=RIGHT_END
+8, 16, 24, 32
+*ELSET, ELSET=TOP_MID
+20, 21, 28, 29
+** right end face: S4 = n2-n6-n7-n3, top face: S2 = n5-n8-n7-n6
+*SURFACE, NAME=END_FACE, TYPE=ELEMENT
+RIGHT_END, S4
+*SURFACE, NAME=BRACKET_FACE, TYPE=ELEMENT
+TOP_MID, S2
+*COUPLING, CONSTRAINT NAME=PLATE, REF NODE=RP_PLATE, SURFACE=END_FACE
+*KINEMATIC
+1, 6
+*COUPLING, CONSTRAINT NAME=BRACKET, REF NODE=RP_BRACKET, SURFACE=BRACKET_FACE
+*DISTRIBUTING, WEIGHTING METHOD=UNIFORM
+1, 3
+*MATERIAL, NAME=STEEL
+*ELASTIC
+1000, 0.3
+*SOLID SECTION, ELSET=BEAM, MATERIAL=STEEL
+*STEP
+*STATIC
+0.5, 1.0
+*SOLVER CONTROLS
+5, 1.0e-8
+*BOUNDARY
+CLAMPED, ENCASTRE
+RP_PLATE, 1, 3, 0.0
+RP_PLATE, 4, 4, 0.01
+RP_PLATE, 5, 6, 0.0
+*CLOAD
+RP_BRACKET, 1, 0.5
+RP_BRACKET, 3, -1.0
+*END STEP

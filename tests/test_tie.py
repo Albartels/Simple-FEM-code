@@ -216,7 +216,7 @@ def test_line_tie_in_3d():
     constr, X1 = tie_preprocessing(ties, X1, 3, 3)
     assert len(constr) == 3*4
     # rigid body translation is reproduced: sum of coefficients = 1
-    for sdof, mdofs, coeffs in constr:
+    for sdof, mdofs, coeffs, info in constr:
         assert sum(coeffs) == pytest.approx(1.0)
 
 
@@ -328,7 +328,8 @@ def test_read_tie_errors(tmp_path):
 @pytest.mark.parametrize('example', ['truss_1d', 'L_shape_plane_strain',
                                      'beam_3d', 'contact_truss_1d',
                                      'contact_block_2d', 'contact_nts_2d',
-                                     'tie_2d', 'tie_3d'])
+                                     'tie_2d', 'tie_3d',
+                                     'coupling_2d', 'coupling_3d'])
 def test_examples_run(example, tmp_path, capsys):
     sys.path.insert(0, os.path.join(EXAMPLES, '..'))
     from FEM import fem

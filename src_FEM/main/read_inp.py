@@ -8,7 +8,7 @@
 #   (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-#    solveparameter,contactparameter,ties)
+#    solveparameter,contactparameter,ties,couplings)
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -88,11 +88,28 @@
 #       POSITION TOLERANCE: 5% of the typical master facet size
 #   ties: list of tie definitions (empty list if no tie is defined)
 #
+# Coupling constraints (reference node <-> surface, see
+# coupling_constraint.py):
+#   *COUPLING, CONSTRAINT NAME=name, REF NODE=node|nset, SURFACE=surface
+#              [, INFLUENCE RADIUS=r]
+#   followed by
+#   *KINEMATIC                  (RBE2: rigid coupling)
+#   or
+#   *DISTRIBUTING [, WEIGHTING METHOD=UNIFORM|LINEAR|QUADRATIC|CUBIC]
+#                               (RBE3: weighted average)
+#       data lines (optional): first dof [, last dof]   (default: all dofs)
+#       2d: dofs 1,2 and 6 (rotation about z), 3d: dofs 1-6
+#   The reference node gets rotational dofs (selected in the coupling), which
+#   can be used in *BOUNDARY and *CLOAD (moments).
+#   couplings: list of coupling definitions (empty list if none)
+#
 # coded by abartels
 ###############################################################################
 
 import os
 import numpy as np
+
+from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -248,6 +265,7 @@ class Model():
         self.rigid_surfaces={}  # name -->> dict
         self.contact_pairs=[]   # (penalty, slave, master)
         self.ties=[]            # (name, slave, master, params, block, line)
+        self.couplings=[]       # dict per *COUPLING (+ *KINEMATIC/...)
 
 
 def node_list(model,block,entries,line):
@@ -296,8 +314,13 @@ def read_model(blocks):
     model=Model()
     current_material=None
 
+    previous=None
     for b in blocks:
         kw=b.keyword
+        if previous=='COUPLING' and kw not in ['KINEMATIC','DISTRIBUTING']:
+            model.couplings[-1]['block'].error('*COUPLING has to be followed '
+                'by *KINEMATIC or *DISTRIBUTING')
+        previous=kw
 
         if kw=='HEADING':
             model.heading=' '.join(','.join(d) for d,l in b.data)
@@ -508,8 +531,68 @@ def read_model(blocks):
                     b.error('*TIE needs: slave surface, master surface',l)
                 model.ties.append((name,d[0].upper(),d[1].upper(),b,l))
 
+        elif kw=='COUPLING':
+            for p in b.params:
+                if p not in ['CONSTRAINT NAME','REF NODE','SURFACE',
+                             'INFLUENCE RADIUS']:
+                    b.error('parameter %s not supported (supported: '
+                            'CONSTRAINT NAME, REF NODE, SURFACE, INFLUENCE '
+                            'RADIUS)' %p)
+            radius=b.params.get('INFLUENCE RADIUS',None)
+            if radius is not None:
+                radius=to_float(b,radius,b.line)
+                if radius<=0.0:
+                    b.error('INFLUENCE RADIUS has to be positive')
+            model.couplings.append({
+                'name':require(b,'CONSTRAINT NAME'),
+                'ref':require(b,'REF NODE').upper(),
+                'surface':require(b,'SURFACE').upper(),
+                'influence_radius':radius,
+                'type':None,'dofs':None,'weighting':'UNIFORM','block':b})
+
+        elif kw in ['KINEMATIC','DISTRIBUTING']:
+            if len(model.couplings)==0 or \
+                    model.couplings[-1]['type'] is not None:
+                b.error('*%s has to follow directly a *COUPLING' %kw)
+            c=model.couplings[-1]
+            c['type']=kw.lower()
+            if kw=='KINEMATIC':
+                for p in b.params:
+                    b.error('parameter %s not supported for *KINEMATIC' %p)
+            else:
+                for p,v in b.params.items():
+                    if p=='WEIGHTING METHOD':
+                        c['weighting']=(v or '').upper()
+                        if c['weighting'] not in ['UNIFORM','LINEAR',
+                                                  'QUADRATIC','CUBIC']:
+                            b.error('WEIGHTING METHOD=%s not supported '
+                                    '(UNIFORM, LINEAR, QUADRATIC, CUBIC)' %v)
+                    elif p=='COUPLING':
+                        if (v or '').upper()!='CONTINUUM':
+                            b.error('COUPLING=%s not supported (only '
+                                    'CONTINUUM: the coupling nodes have no '
+                                    'rotational dofs)' %v)
+                    else:
+                        b.error('parameter %s not supported for '
+                                '*DISTRIBUTING' %p)
+            dofs=[]
+            for d,l in b.data:
+                if len(d)<1 or len(d)>2:
+                    b.error('data line: first dof [, last dof]',l)
+                d1=to_int(b,d[0],l)
+                d2=to_int(b,d[1],l) if len(d)>1 else d1
+                if d2<d1 or d1<1 or d2>6:
+                    b.error('dofs have to be in 1..6 with first <= last',l)
+                dofs+=list(range(d1,d2+1))
+            c['dofs']=dofs if dofs else None
+            c['dofblock']=b
+
         else:
             b.error('keyword not supported')
+
+    if previous=='COUPLING':
+        model.couplings[-1]['block'].error('*COUPLING has to be followed '
+            'by *KINEMATIC or *DISTRIBUTING')
 
     return model
 
@@ -608,14 +691,25 @@ def read_inp(filename):
         raise InputError('%s: elements without section: %s'
                          %(filename,str(missing[:10])))
 
+    # couplings: rotational dofs of the reference nodes
+    couplings=read_couplings(model,node_id,ndm)
+    rotdofs,nrot=rotation_dofs(couplings,ndm,ndf,nnp)
+
+    def dof_exists(n,dof):
+        return dof<=ndf or (node_id[n],dof) in rotdofs
+
+    def no_dof(n,dof):
+        return InputError('%s: dof %i of node %i does not exist (ndf=%i; '
+            'rotational dofs only exist at reference nodes of a *COUPLING '
+            'with this dof)' %(filename,dof,n,ndf))
+
     # dirichlet boundary conditions (later definition overwrites earlier)
     bc={}
     for (n,dof,value,full) in model.boundary:
-        if dof>ndf:
+        if not dof_exists(n,dof):
             if full:
                 continue    # ENCASTRE/PINNED: only existing dofs
-            raise InputError('%s: dof %i does not exist (ndf=%i)'
-                             %(filename,dof,ndf))
+            raise no_dof(n,dof)
         bc[(node_id[n],dof)]=value
     drlt=np.array([[n,0,dof] for (n,dof) in bc],dtype=int).reshape(-1,3)
     drltLoad=np.array([bc[k] for k in bc],dtype=float)
@@ -623,9 +717,8 @@ def read_inp(filename):
     # neumann boundary conditions (nodal forces are summed up)
     cl={}
     for (n,dof,value) in model.cload:
-        if dof>ndf:
-            raise InputError('%s: dof %i does not exist (ndf=%i)'
-                             %(filename,dof,ndf))
+        if not dof_exists(n,dof):
+            raise no_dof(n,dof)
         cl[(node_id[n],dof)]=cl.get((node_id[n],dof),0.0)+value
     neum=np.array([[n,0,dof] for (n,dof) in cl],dtype=int).reshape(-1,3)
     neumLoad=np.array([cl[k] for k in cl],dtype=float)
@@ -668,7 +761,56 @@ def read_inp(filename):
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,
             drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-            solveparameter,contactparameter,ties)
+            solveparameter,contactparameter,ties,couplings)
+
+
+def read_couplings(model,node_id,ndm):
+    couplings=[]
+    names=set()
+    for c in model.couplings:
+        b=c['block']
+        if c['name'].upper() in names:
+            b.error('coupling %s defined twice' %c['name'])
+        names.add(c['name'].upper())
+        if ndm==1:
+            b.error('couplings are not available in 1d')
+        # reference node: node label or node set with exactly one node
+        if c['ref'] in model.nsets:
+            refs=model.nsets[c['ref']]
+            if len(set(refs))!=1:
+                b.error('REF NODE set %s has to contain exactly one node'
+                        %c['ref'])
+            ref=refs[0]
+        else:
+            try:
+                ref=int(c['ref'])
+            except ValueError:
+                b.error('REF NODE %s is neither a node nor a node set'
+                        %c['ref'])
+            if ref not in model.nodes:
+                b.error('REF NODE %i not defined' %ref)
+        # coupling surface: element or node surface
+        if c['surface'] in model.element_surfaces:
+            facets=surface_facets(model,c['surface'],node_id,b,b.line)
+            nodes=sorted({n for f in facets for n in f})
+        elif c['surface'] in model.node_surfaces:
+            facets=None
+            nodes=list(dict.fromkeys(node_id[n] for n in
+                                     model.node_surfaces[c['surface']]))
+        else:
+            b.error('surface %s not defined' %c['surface'])
+        valid=valid_dofs(ndm)
+        dofs=c['dofs'] if c['dofs'] is not None else valid
+        for d in dofs:
+            if d not in valid:
+                c['dofblock'].error('dof %i does not exist in %id (possible '
+                    'dofs: %s)' %(d,ndm,', '.join(map(str,valid))))
+        couplings.append({'name':c['name'],'type':c['type'],
+                          'ref_node':node_id[ref],'nodes':nodes,
+                          'facets':facets,'dofs':sorted(set(dofs)),
+                          'weighting':c['weighting'],
+                          'influence_radius':c['influence_radius']})
+    return couplings
 
 
 def surface_facets(model,name,node_id,block,line):

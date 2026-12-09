@@ -78,7 +78,7 @@ Supported keywords:
 | `*DLOAD [, AMPLITUDE=name]` | elset, BX/BY/BZ, value (body force) |
 | `*END STEP` | |
 
-Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Only one element type and one step per model are supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact and tie constraints are described below.
+Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Only one element type and one step per model are supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
 
 ### Examples
 In the folder `examples` the following boundary value problems are provided:
@@ -94,6 +94,8 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_nts_2d.inp` | elastic block pressed onto an elastic foundation, node-to-segment contact with non-matching meshes |
 | `tie_2d.inp` | line tie (2D): two non-matching meshes coupled by a tie constraint, patch test |
 | `tie_3d.inp` | surface tie (3D): two non-matching hexahedral meshes coupled by a tie constraint, patch test |
+| `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
+| `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 
 Own boundary value problems can be defined in the same way.
 
@@ -133,8 +135,31 @@ Input:
 | `*SURFACE, NAME=name, TYPE=NODE` | nodes / node sets (slave surface, always node-to-surface) |
 | `*TIE, NAME=name [, TYPE=SURFACE TO SURFACE \| NODE TO SURFACE] [, ADJUST=YES \| NO] [, POSITION TOLERANCE=x]` | slave surface, master surface |
 
-In 2D the master is a line (element edges), in 3D a surface (element faces). As in Abaqus, `ADJUST=YES` (default) moves the slave nodes onto the master surface, slave nodes farther away than the position tolerance (default: 5% of the typical master facet size) are not tied, and the coarser mesh should be chosen as master. Slave dofs with a Dirichlet condition are removed from the tie (overconstraint), chained ties are resolved. The tie forces are written to the terminal and to the .vtu output (`F_tie`). A line tie in 3D (e.g. along an edge) is available via the Python interface (`type='line'`).
+In 2D the master is a line (element edges), in 3D a surface (element faces). As in Abaqus, `ADJUST=YES` (default) moves the slave nodes onto the master surface, slave nodes farther away than the position tolerance (default: 5% of the typical master facet size) are not tied, and the coarser mesh should be chosen as master. Slave dofs with a Dirichlet condition are removed from the tie (overconstraint), chained ties are resolved. The constraint forces are written to the terminal and to the .vtu output (`F_constraint`). A line tie in 3D (e.g. along an edge) is available via the Python interface (`type='line'`).
+
+### Couplings: kinematic (RBE2) and distributing (RBE3)
+A reference node (RP) is coupled to the nodes of a surface, comparable to `*COUPLING` in Abaqus (`src_FEM/main/coupling_constraint.py`). The couplings are linear constraints `u_s = C u_m` as well and are eliminated together with the ties. The reference node gets additional rotational dofs (2D: dof 6, 3D: dofs 4-6), which are appended to the global dof vector; only the rotational dofs selected in the coupling are created. They can be used in `*BOUNDARY` (prescribed rotation) and `*CLOAD` (moment).
+
+| Coupling | Constraint | dependent |
+|---|---|---|
+| `*KINEMATIC` (RBE2) | `u_i = u_R + theta_R x (X_i - X_R)`: the surface follows the rigid body motion of the RP | coupling nodes |
+| `*DISTRIBUTING` (RBE3) | `u_R = sum w_i u_i + theta_R x (X_R - X_c)`, `theta_R = J^-1 sum w_i r_i x u_i`: the RP moves with the weighted average, forces/moments at the RP are distributed statically equivalent (no additional stiffness) | reference node |
+
+| Keyword | Data lines |
+|---|---|
+| `*COUPLING, CONSTRAINT NAME=name, REF NODE=node\|nset, SURFACE=surface [, INFLUENCE RADIUS=r]` | (followed by `*KINEMATIC` or `*DISTRIBUTING`) |
+| `*KINEMATIC` | optional: first dof [, last dof] (default: all dofs; 2D: 1, 2, 6, 3D: 1-6) |
+| `*DISTRIBUTING [, WEIGHTING METHOD=UNIFORM\|LINEAR\|QUADRATIC\|CUBIC]` | optional: first dof [, last dof] |
+
+The surface can be an element surface (weights include the tributary area of the nodes) or a node surface. Constraints which are not possible stop with an error message, e.g.:
+* boundary condition at the reference node of a distributing coupling (the RP is the dependent node, this would require Lagrange multipliers) or on a coupling node of a kinematic coupling
+* a node which is dependent in two constraints (tie and/or couplings), cyclic constraints
+* rotational dofs without translational dofs (kinematic), undefined rotations of a distributing coupling (all coupling nodes on one line), dofs that do not exist (e.g. dof 3 in 2D, a moment on a rotation which is not coupled)
+* `*COUPLING` without `*KINEMATIC`/`*DISTRIBUTING`, unsupported parameters (e.g. `ORIENTATION`, `COUPLING=STRUCTURAL`), couplings in 1D
+* dofs without stiffness (e.g. a dof of the reference node which is not coupled and not supported) and singular systems
+
+The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, input format and all examples).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format and all examples).
 

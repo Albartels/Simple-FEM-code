@@ -3,7 +3,7 @@
 ###############################################################################
 # Simple FE-code for developing material routines
 # (optional: penalty contact with rigid body or between deformable bodies,
-#  tie constraints = master-slave coupling of nodes)
+#  tie constraints and couplings = master-slave coupling of nodes)
 # The code is written using free accessible python libaries
 # (numpy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
@@ -24,6 +24,8 @@
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
+#   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
+#   python FEM.py examples/coupling_3d.inp           # RBE2/RBE3 (3d)
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
 #   python FEM.py -h                                 # help
 #
@@ -50,9 +52,11 @@ from src_FEM.main.assembly import assembly
 from src_FEM.main.solve import solve
 from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal, output_contact, \
-    output_tie
+    output_tie, output_reference_nodes
 from src_FEM.main.tie_constraint import tie_preprocessing, \
-    tie_transformation, enforce_tie, tie_forces
+    tie_transformation, enforce_tie, tie_forces, constraint_reactions
+from src_FEM.main.coupling_constraint import rotation_dofs, \
+    coupling_preprocessing, dof_name
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.contact.penalty_contact_nts import contact_nts
 from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
@@ -62,7 +66,8 @@ from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
 OUTPUT_DIR='results'
 
 
-def fem(input_file,output_dir=OUTPUT_DIR):
+def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
+    # return_all: return a dict with the results of the last step (tests)
 
     start_time=time.time()
 
@@ -73,21 +78,31 @@ def fem(input_file,output_dir=OUTPUT_DIR):
     [io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
         material_number,material,
         drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-        solveparameter,contactparameter,ties]=read_inp(input_file)
+        solveparameter,contactparameter,ties,couplings]=read_inp(input_file)
+
+    # additional rotational dofs of the coupling reference nodes
+    [rotdofs,nrot]=rotation_dofs(couplings,ndm,ndf,nnp)
 
     # tie constraints: coupling coefficients of the slave nodes
     # (before input_data, because slave nodes can be adjusted)
     [tie_constr,X1]=tie_preprocessing(ties,X1,ndm,ndf)
+
+    # couplings (kinematic = RBE2, distributing = RBE3)
+    cpl_constr=coupling_preprocessing(couplings,X1,ndm,ndf,rotdofs)
 
     [elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
         numneumDofs,neumDofs,numfreeDofs,freeDofs] = input_data(nmat,nel,
         nen,ndm,ndf,nst,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
-        solveparameter)
+        solveparameter,rotdofs)
+    nall=numallDofs
 
-    # tie constraints: transformation u = T u_I (None: no ties)
-    tie=tie_transformation(tie_constr,ndf,nnp,drltDofs)
+    # all constraints (ties, couplings): transformation u = T u_I
+    # (None: no constraints)
+    tie=tie_transformation(tie_constr+cpl_constr,ndf,nnp,drltDofs,nall)
+    if tie is not None:
+        tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
 
     # contact definition (None: no contact)
     contact=input_contact(ndm,nnp,contactparameter)
@@ -103,7 +118,7 @@ def fem(input_file,output_dir=OUTPUT_DIR):
     ###########################################################################
 
     # displacement vector: [:,0] current, [:,1] last converged step
-    u=np.zeros((ndf*nnp,2))
+    u=np.zeros((nall,2))
 
     nsteps=min(solveParam.maxstep,
                int(round(solveParam.stopTime/solveParam.dt)))
@@ -115,7 +130,7 @@ def fem(input_file,output_dir=OUTPUT_DIR):
         print('Load Factor:',load_factor)
 
         # rhs: forces due to neumann load fsur
-        fsur=np.zeros(ndf*nnp)
+        fsur=np.zeros(nall)
         fsur[neumDofs]=neumLoad*load_factor
 
         # dirichlet boundary: prescribed values for current time
@@ -132,15 +147,15 @@ def fem(input_file,output_dir=OUTPUT_DIR):
             # assembly of force vectors (internal, volume, dynamic) and
             # stiffness matrix
             s_assembly_time=time.time()
-            fint=np.zeros(nnp*ndf)
-            fvol=np.zeros(nnp*ndf)
-            fdyn=np.zeros(nnp*ndf)
-            K=np.zeros((nnp*ndf,nnp*ndf))
+            fint=np.zeros(nall)
+            fvol=np.zeros(nall)
+            fdyn=np.zeros(nall)
+            K=np.zeros((nall,nall))
             assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                      fvol,fdyn,fint,K)
 
             # penalty contact: contact forces and stiffness
-            fcont=np.zeros(nnp*ndf)
+            fcont=np.zeros(nall)
             if contact is not None:
                 if contact.type=='nts':
                     contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K)
@@ -150,7 +165,7 @@ def fem(input_file,output_dir=OUTPUT_DIR):
             e_assembly_time=time.time()
 
             # residual and solution of the linearized system
-            rsd=np.zeros(ndf*nnp)
+            rsd=np.zeros(nall)
             rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
                 +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
 
@@ -178,12 +193,24 @@ def fem(input_file,output_dir=OUTPUT_DIR):
             elements[ee].statVar0=list(elements[ee].statVar)
 
         # reaction forces: equilibrium at dirichlet dofs
-        freac=np.zeros(nnp*ndf)
-        freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
-                          +fsur[drltDofs]+fdyn[drltDofs]+fcont[drltDofs])
+        # (with constraints: forces of the dependent dofs are included)
+        freac=np.zeros(nall)
+        if tie is None:
+            freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
+                              +fsur[drltDofs]+fdyn[drltDofs]+fcont[drltDofs])
+        elif len(drltDofs)>0:
+            freac[drltDofs]=constraint_reactions(fint+fvol+fsur+fdyn+fcont,
+                                                 tie,drltDofs)
 
-        # tie (constraint) forces on slave and master nodes
-        ftie=tie_forces(rsd,tie,nnp*ndf) if tie is not None else None
+        # constraint forces (ties, couplings) on dependent and master nodes
+        ftie=tie_forces(rsd,tie,nall) if tie is not None else None
+
+        # rotations of the reference nodes (for the output)
+        rot=None
+        if nrot>0:
+            rot=np.zeros((nnp,3))
+            for (node,dof),gd in rotdofs.items():
+                rot[node-1,dof-4]=u[gd,0]
 
         solve_time=time.time()
         print('Solution time for %2i. step: %12.8fs'
@@ -194,12 +221,16 @@ def fem(input_file,output_dir=OUTPUT_DIR):
         # output: .vtu file and terminal
         #######################################################################
         output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
-            X1,elements,fsur,fvol,fdyn,freac,u,fcont,ftie)
+            X1,elements,fsur,fvol,fdyn,freac,u,fcont,ftie,rot)
 
         output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
 
         if tie is not None:
-            output_tie(ndf,tie,ftie)
+            output_tie(ndf,nnp,tie,ftie)
+
+        if len(couplings)>0:
+            output_reference_nodes(ndm,ndf,couplings,rotdofs,u[:,0],
+                                   fsur+freac,ftie)
 
         if contact is not None:
             output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor)
@@ -211,6 +242,11 @@ def fem(input_file,output_dir=OUTPUT_DIR):
 
     print('Total computation Time: %12.8fs' %(time.time()-start_time))
 
+    if return_all:
+        return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
+                'freac':freac,'fsur':fsur,'fconstraint':ftie,
+                'elements':elements,'couplings':couplings,'ties':ties,
+                'constraints':tie}
     return u[:,0]
 
 

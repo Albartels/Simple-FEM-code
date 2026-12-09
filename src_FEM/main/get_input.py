@@ -14,7 +14,10 @@ import numpy as np
 def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
-        solveparameter):
+        solveparameter,rotdofs=None):
+    # rotdofs: additional rotational dofs of coupling reference nodes
+    #          {(node, abaqus dof): global dof index}, see
+    #          coupling_constraint.py (None: no additional dofs)
     
     # include solveparameter
     solveParam=solve_param()
@@ -62,18 +65,27 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
         elements[e].statVar0=[0 for i in range(nst)] 
     
     # define vector with all dofs
-    numallDofs=nnp*ndf
+    if rotdofs is None:
+        rotdofs={}
+    numallDofs=nnp*ndf+len(rotdofs)
     allDofs=list(range(numallDofs))
+
+    def gdof(node,dof):
+        if dof<=ndf:
+            return (node-1)*ndf+dof-1
+        if (node,dof) in rotdofs:
+            return rotdofs[(node,dof)]
+        sys.exit('Error: dof %i of node %i does not exist' %(dof,node))
 
     numdrltDofs=len(drlt)
     drltDofs=[0]*numdrltDofs
     for ii in range(numdrltDofs):
-        drltDofs[ii]=(drlt[ii][0]-1)*ndf+drlt[ii][2]-1
+        drltDofs[ii]=gdof(drlt[ii][0],drlt[ii][2])
       
     numneumDofs=len(neum)
     neumDofs=[0]*numneumDofs
     for ii in range(numneumDofs):
-        neumDofs[ii]=(neum[ii][0]-1)*ndf+neum[ii][2]-1
+        neumDofs[ii]=gdof(neum[ii][0],neum[ii][2])
             
     
     numfreeDofs=numallDofs-numdrltDofs
