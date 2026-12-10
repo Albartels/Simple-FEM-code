@@ -23,6 +23,7 @@
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
+#   python FEM.py examples/contact_cutback_2d.inp    # cutback of dt
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
@@ -43,6 +44,7 @@
 #$ conda install -c anaconda vtk
 
 import os
+import sys
 import time
 import argparse
 import numpy as np
@@ -131,13 +133,41 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
     # displacement vector: [:,0] current, [:,1] last converged step
     u=np.zeros((nall,2))
 
-    nsteps=min(solveParam.maxstep,
-               int(round(solveParam.stopTime/solveParam.dt)))
+    # automatic incrementation (see *STATIC in read_inp.py):
+    #   t: time of the last converged increment, dt: current time increment,
+    #   step: number of converged increments
+    #   no convergence (or a singular system with contact): the increment is
+    #   repeated with dt/2 (cutback), error below dt_min; dt is increased by
+    #   1.5 (up to dt_max, default: initial dt) after two increments with
+    #   fast convergence. As long as dt is not changed, the times are
+    #   step*dt (as with fixed increments).
+    T=solveParam.stopTime
+    t=0.0
+    dt=solveParam.dt
+    step=0
+    ncut=0           # number of cutbacks
+    uniform=True     # dt not changed yet
+    nfast=0          # consecutive increments with fast convergence
 
-    for step in range(1,nsteps+1):
-        tot_time=step*solveParam.dt
+    while T-t>1.0e-12*T:
+        if step>=solveParam.maxstep:
+            # (intended in some examples: INC smaller than period/dt;
+            #  after cutbacks: increase INC in *STEP)
+            print('%s: maximum number of increments (%i) reached at time '
+                  '%g (time period %g)%s'
+                  %('Warning' if ncut>0 else 'Note',solveParam.maxstep,t,T,
+                    ', the step is not completed after %i cutbacks: '
+                    'increase INC in *STEP' %ncut if ncut>0 else ''))
+            break
+        if uniform:
+            tot_time=(step+1)*dt
+        else:
+            tot_time=t+dt
+        if tot_time>T*(1.0-1.0e-9):
+            tot_time=T
+        dt_inc=tot_time-t
         load_factor=scale_factor(loadcurve,tot_time)
-        print('Load Time: %6.4f   Step: %2i' %(tot_time,step))
+        print('Load Time: %6.4f   Step: %2i' %(tot_time,step+1))
         print('Load Factor:',load_factor)
 
         # rhs: forces due to neumann load fsur
@@ -154,6 +184,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         # (with friction: step length control, see friction_step_length)
         rsn=1.0
         iter1=0
+        failed=None      # error message of the linear solver
         while (rsn>solveParam.tol and iter1<=solveParam.maxiter):
 
             # assembly of force vectors (internal, volume, dynamic) and
@@ -191,8 +222,20 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
 
             u_base=u[:,0].copy()
 
-            [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
-                          solveParam.tol,rsd,K,u,tie)
+            try:
+                [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
+                              solveParam.tol,rsd,K,u,tie)
+            except SystemExit as err:
+                # with contact the system can be singular for a wrong
+                # active set (e.g. contact not yet closed): cutback,
+                # otherwise it is an error of the model
+                if len(contacts)==0 or solveParam.direct:
+                    raise
+                failed=str(err)
+                break
+            if not np.isfinite(rsn):
+                failed='residual not finite'
+                break
 
             # friction: the Newton step is shortened, if a slipping node
             # would jump over its stick region
@@ -216,9 +259,40 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                                     if len(contacts)>1 else ''))
             iter1+=1
 
-        if rsn>solveParam.tol:
-            print('Warning: no convergence within %i iterations'
-                  %solveParam.maxiter)
+        if failed is not None or rsn>solveParam.tol:
+            reason=failed if failed is not None else \
+                'no convergence within %i iterations' %solveParam.maxiter
+            if solveParam.direct:
+                sys.exit('Error: %s at time %g (*STATIC, DIRECT: fixed time '
+                         'increments, no cutback)' %(reason,tot_time))
+            # cutback: back to the last converged state (the state
+            # variables and the friction history are taken from there)
+            u[:,0]=u[:,1]
+            for contact in contacts:
+                contact.slipdir=[None]*len(contact.slave_nodes)
+            dt=0.5*dt_inc
+            ncut+=1
+            uniform=False
+            nfast=0
+            print('Cutback: %s, time increment %g -->> %g'
+                  %(reason,dt_inc,dt))
+            if dt<solveParam.dt_min*(1.0-1.0e-12):
+                sys.exit('Error: %s at time %g, the time increment %g is '
+                         'smaller than the minimum time increment %g'
+                         %(reason,tot_time,dt,solveParam.dt_min))
+            continue
+
+        t=tot_time
+        step+=1
+
+        # larger time increments after two increments with fast
+        # convergence (up to dt_max)
+        nfast=nfast+1 if iter1<=max(solveParam.maxiter//2,2) else 0
+        if nfast>=2 and dt<solveParam.dt_max*(1.0-1.0e-12):
+            dt=min(1.5*dt,solveParam.dt_max)
+            nfast=0
+            uniform=False
+            print('Time increment increased to %g' %dt)
 
         # update for new time step: displacements and state variables
         # (contact friction: anchor points)
@@ -289,7 +363,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
                 'freac':freac,'fsur':fsur,'fconstraint':ftie,
                 'elements':elements,'couplings':couplings,'ties':ties,
-                'constraints':tie,'contacts':contacts,'fcont':fcont}
+                'constraints':tie,'contacts':contacts,'fcont':fcont,
+                'time':t,'increments':step,'cutbacks':ncut}
     return u[:,0]
 
 

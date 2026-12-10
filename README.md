@@ -70,8 +70,8 @@ Supported keywords:
 | `*ELASTIC` | E [, nu] |
 | `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements) |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
-| `*STEP [, INC=n]` | (n: maximum number of increments) |
-| `*STATIC` | time increment, total time |
+| `*STEP [, INC=n]` | (n: maximum number of increments, default 100; when it is reached, the step ends) |
+| `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
 | `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword) |
 | `*BOUNDARY [, AMPLITUDE=name]` | node/nset, first dof [, last dof [, value]] or node/nset, ENCASTRE/PINNED |
 | `*CLOAD [, AMPLITUDE=name]` | node/nset, dof, value |
@@ -79,6 +79,11 @@ Supported keywords:
 | `*END STEP` | |
 
 Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Only one element type and one step per model are supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
+
+#### Automatic incrementation (cutback)
+If the Newton iteration of an increment does not converge within the maximum number of iterations (`*SOLVER CONTROLS`), the increment is repeated from the last converged state with half the time increment (cutback); the displacements, the state variables and the friction history of the failed attempt are discarded. With contact, an error of the linear solver (singular system, e.g. a contact which is not closed yet) is treated in the same way; without contact it is an error of the model and the analysis stops. After two increments with fast convergence (at most half the maximum number of iterations) the time increment is increased by the factor 1.5 up to the maximum time increment. The analysis stops with an error, if the time increment gets smaller than the minimum time increment.
+
+Defaults: minimum time increment `min(dt, 1e-5*period)` (as in Abaqus), maximum time increment = initial time increment (in Abaqus: the time period). Hence without convergence problems the increments are the same as with fixed time increments. `*STATIC, DIRECT`: fixed time increments, the analysis stops with an error without convergence. If the maximum number of increments `INC` is reached before the end of the time period, the step ends (warning after cutbacks: increase `INC`). `fem(..., return_all=True)` returns the reached time, the number of increments and of cutbacks.
 
 ### Examples
 In the folder `examples` the following boundary value problems are provided:
@@ -97,6 +102,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
 | `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 | `tie_contact_coupling_2d.inp` | three bodies: A and B tied (non-matching meshes), C pressed onto both by a distributing coupling (RBE3) with node-to-segment contact |
+| `contact_cutback_2d.inp` | as `contact_nts_2d.inp`, but pushed sideways: increment 3 does not converge, cutback of the time increment and increase afterwards |
 | `tie_contact_coupling_2pairs_2d.inp` | as `tie_contact_coupling_2d.inp`, but with two contact pairs (C on A, C on B): identical result |
 | `contact_friction_2d.inp` | elastic block pressed onto an elastic foundation and pushed sideways: node-to-segment contact with Coulomb friction (stick and slip) |
 
@@ -175,5 +181,5 @@ The surface can be an element surface (weights include the tributary area of the
 The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, automatic incrementation).
 

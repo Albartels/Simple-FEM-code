@@ -26,6 +26,12 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     solveParam.maxstep=solveparameter[3]
     solveParam.maxiter=solveparameter[2]
     solveParam.tol=solveparameter[4]
+    # automatic incrementation (cutback), see read_inp.py (*STATIC)
+    solveParam.dt_min=solveparameter[5] if len(solveparameter)>5 \
+        else solveParam.dt
+    solveParam.dt_max=solveparameter[6] if len(solveparameter)>6 \
+        else solveParam.dt
+    solveParam.direct=solveparameter[7] if len(solveparameter)>7 else True
 
     # filling material parameter to mat
     mat=[mat_param() for i in range(nmat)]

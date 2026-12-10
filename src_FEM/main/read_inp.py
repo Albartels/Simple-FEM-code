@@ -39,8 +39,20 @@
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one step):
-#   *STEP [, INC=n]             n: maximum number of increments (maxstep)
-#   *STATIC                     dt, total time
+#   *STEP [, INC=n]             n: maximum number of increments (maxstep,
+#                               default 100); when it is reached, the step
+#                               ends (also before the end of the period)
+#   *STATIC [, DIRECT]          dt, time period [, dt_min [, dt_max]]
+#                               automatic incrementation: an increment
+#                               without convergence is repeated with half
+#                               the time increment (cutback), stop with an
+#                               error below dt_min (default min(dt,
+#                               1e-5*period)); after two increments with
+#                               fast convergence the time increment is
+#                               increased by 1.5 up to dt_max (default: dt,
+#                               i.e. only after a cutback)
+#                               DIRECT: fixed time increments dt, stop with
+#                               an error without convergence
 #   *SOLVER CONTROLS            maxiter, tol            (no Abaqus keyword)
 #   *BOUNDARY [, AMPLITUDE=name]
 #                               node|nset, first dof [, last dof [, value]]
@@ -264,7 +276,8 @@ class Model():
         self.amplitude_used=set()
         self.step=False
         self.maxstep=None
-        self.static=None        # (dt, total time)
+        self.static=None        # (dt, total time, dt_min, dt_max)
+        self.direct=False       # *STATIC, DIRECT: fixed time increments
         self.maxiter=DEFAULT_MAXITER
         self.tol=DEFAULT_TOL
         self.boundary=[]        # (node label, dof, value)
@@ -437,10 +450,36 @@ def read_model(blocks):
                 model.maxstep=to_int(b,b.params['INC'],b.line)
 
         elif kw=='STATIC':
+            for p in b.params:
+                if p!='DIRECT':
+                    b.error('parameter %s not supported (supported: DIRECT '
+                            '= fixed time increments without cutback)' %p)
+            model.direct='DIRECT' in b.params
             d,l=first_data(b)
-            if len(d)<2:
-                b.error('*STATIC needs: time increment, total time',l)
-            model.static=(to_float(b,d[0],l),to_float(b,d[1],l))
+            if len(d)<2 or len(d)>4:
+                b.error('*STATIC needs: initial time increment, time period '
+                        '[, minimum time increment [, maximum time '
+                        'increment]]',l)
+            vals=[to_float(b,v,l) for v in d]
+            (dt,period)=vals[0:2]
+            if dt<=0.0 or period<=0.0:
+                b.error('time increment and time period have to be '
+                        'positive',l)
+            if dt>period*(1.0+1.0e-12):
+                b.error('initial time increment larger than the time '
+                        'period',l)
+            # defaults: minimum min(dt,1e-5*period) (as in Abaqus), maximum
+            # = initial time increment (Abaqus: time period, here the
+            # increments are only enlarged again after a cutback)
+            dt_min=vals[2] if len(vals)>2 else min(dt,1.0e-5*period)
+            dt_max=vals[3] if len(vals)>3 else dt
+            if dt_min<=0.0 or dt_min>dt*(1.0+1.0e-12):
+                b.error('minimum time increment has to be positive and '
+                        '<= initial time increment',l)
+            if dt_max<dt*(1.0-1.0e-12):
+                b.error('maximum time increment has to be >= initial time '
+                        'increment',l)
+            model.static=(dt,period,dt_min,min(dt_max,period))
 
         elif kw=='SOLVER CONTROLS':
             d,l=first_data(b)
@@ -804,10 +843,13 @@ def read_inp(filename):
     if model.static is None:
         raise InputError('%s: *STEP with *STATIC (dt, total time) required'
                          %filename)
-    (dt,stopTime)=model.static
+    (dt,stopTime,dt_min,dt_max)=model.static
+    # maximum number of increments (default as in Abaqus: 100, at least
+    # the number of increments with the initial time increment)
     maxstep=model.maxstep if model.maxstep is not None \
-        else int(round(stopTime/dt))
-    solveparameter=[dt,stopTime,model.maxiter,maxstep,model.tol]
+        else max(100,int(round(stopTime/dt)))
+    solveparameter=[dt,stopTime,model.maxiter,maxstep,model.tol,
+                    dt_min,dt_max,model.direct]
 
     # load curve
     if len(model.amplitude_used)>1:
