@@ -4,7 +4,7 @@
 The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
 
 ### Restrictions of the Finite Element Code
-Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: frictionless penalty contact with a rigid body or between two deformable bodies in 2D (see below). 
+Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D (see below). 
 
 ### Running the code
 The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
@@ -98,11 +98,12 @@ In the folder `examples` the following boundary value problems are provided:
 | `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 | `tie_contact_coupling_2d.inp` | three bodies: A and B tied (non-matching meshes), C pressed onto both by a distributing coupling (RBE3) with node-to-segment contact |
 | `tie_contact_coupling_2pairs_2d.inp` | as `tie_contact_coupling_2d.inp`, but with two contact pairs (C on A, C on B): identical result |
+| `contact_friction_2d.inp` | elastic block pressed onto an elastic foundation and pushed sideways: node-to-segment contact with Coulomb friction (stick and slip) |
 
 Own boundary value problems can be defined in the same way.
 
 ### Penalty contact
-Frictionless penalty contact (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).
+Penalty contact, frictionless or with Coulomb friction (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).
 
 Input (several contact pairs are possible):
 
@@ -112,7 +113,9 @@ Input (several contact pairs are possible):
 | `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face `S1`..`S4` (master surface of a deformable body, CPE4: `S1`=n1-n2, `S2`=n2-n3, `S3`=n3-n4, `S4`=n4-n1) |
 | `*RIGID SURFACE, NAME=name, TYPE=PLANE` | point x, y [, z] / outward normal nx, ny [, nz] (not an Abaqus keyword) |
 | `*RIGID SURFACE, NAME=name, TYPE=CIRCLE` | center x, y [, z] / radius / optional: direction of the half circle (not an Abaqus keyword) |
-| `*CONTACT PAIR, PENALTY=eps` | slave surface, master surface |
+| `*CONTACT PAIR, PENALTY=eps [, INTERACTION=name]` | slave surface, master surface (without `INTERACTION`: frictionless) |
+| `*SURFACE INTERACTION, NAME=name` | no data lines, followed by `*FRICTION` |
+| `*FRICTION [, PENALTY=eps_T]` | friction coefficient mu (Coulomb); `PENALTY`: tangential penalty parameter (not an Abaqus parameter, default: penalty of the contact pair) |
 | `*BOUNDARY` (in the step) | rigid surface, first dof [, last dof [, value]]: translation of the rigid surface |
 
 Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks, each with its own penalty). Every pair adds its contact forces and stiffness; the forces of each pair are written separately to the terminal (`F_contact` in the .vtu file is the sum of all pairs). With several pairs the rigid surfaces are written to `<name>rigid_<surface>_<step>.vtp`. A node may be slave in several pairs (e.g. a body lying on two other bodies, `examples/tie_contact_coupling_2pairs_2d.inp`). Not possible (error message): the same pair twice, a slave surface which is not of `TYPE=NODE`, nodes which are slave and master of the same pair (self contact). Two-sided contact (each body is slave and master in one of two pairs) gives a warning: the contact is enforced twice and the node-to-segment contact can lock.
@@ -122,6 +125,13 @@ Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks
 
 #### Node-to-segment contact between deformable bodies (2D)
 `src_FEM/contact/penalty_contact_nts.py`: slave nodes are projected onto linear master segments (element faces of the master surface); for `0 <= xi <= 1` and `g < 0` the contact force acts on the slave node and the two master nodes, together with the consistent tangent (including the terms from the rotation of the master segment). A global (brute force) search is used, which is sufficient for small examples.
+
+#### Coulomb friction
+`src_FEM/contact/friction.py`, for the rigid plane/circle (2D, 3D) and the node-to-segment contact (2D). Penalty regularized Coulomb law, analogous to elasto-plasticity: every slave node in contact has an anchor (stick) point on the master surface (NTS: convective coordinate on the master segment, rigid body: point fixed to the rigid body). With the tangential gap `g_T` to the anchor point the trial force is `t_tr = eps_T g_T`; for `|t_tr| <= mu p` (`p = -eps g_N`) the node sticks, otherwise it slips with `t = mu p t_tr/|t_tr|` (return mapping) and the anchor point is moved. The anchor points are history variables: they are updated only after convergence of an increment (friction is path dependent, the result depends on the load increments).
+
+The tangent is consistent (non-symmetric for slip; the NTS tangent includes the rotation and stretching of the master segment). As the stick/slip switch is non-smooth, the Newton iteration is stabilized: the slip tangent (no tangential stiffness) is used only for nodes which slipped in the same direction already in the last iteration, otherwise the stick tangent; and the Newton step is shortened if a slipping node would jump over its (very narrow) stick region into the opposite slip direction. The solution is not changed by this. The contact output shows the state (`open`, `stick`, `slip`) and the tangential force of every slave node.
+
+Not possible (error message): friction in 1D, a negative friction coefficient, `*FRICTION, ROUGH`, tables (slip rate, pressure or temperature dependence), other `*FRICTION` parameters, an undefined interaction.
 
 ### Tie constraints (master-slave coupling of nodes)
 Independently meshed parts can be coupled with tie constraints, comparable to `*TIE` in Abaqus (`src_FEM/main/tie_constraint.py`). The slave dofs are expressed by the master dofs, `u_s = C u_m`, and eliminated from the system of equations with the transformation `u = T u_I`, i.e. `(T^T K T) du_I = T^T r` (`src_FEM/main/solve.py`).
@@ -165,5 +175,5 @@ The surface can be an element surface (weights include the tributary area of the
 The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction).
 

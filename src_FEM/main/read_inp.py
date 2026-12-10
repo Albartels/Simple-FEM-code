@@ -73,8 +73,16 @@
 #   *CONTACT PAIR, PENALTY=eps  slave surface, master surface
 #                               (several pairs: several data lines or
 #                                several *CONTACT PAIR blocks)
-#   contactparameter: list with one entry [slave,master,parameter] per
-#     pair (slave/master: surface names), parameter:
+#   *SURFACE INTERACTION, NAME=name     (no data lines)
+#   *FRICTION [, PENALTY=eps_T]         mu   (Coulomb friction coefficient,
+#                                       eps_T: tangential penalty, default:
+#                                       PENALTY of the contact pair)
+#   *CONTACT PAIR, PENALTY=eps [, INTERACTION=name]
+#                               (without INTERACTION or *FRICTION:
+#                                frictionless)
+#   contactparameter: list with one entry [slave,master,parameter,friction]
+#     per pair (slave/master: surface names, friction: None or
+#     {'mu':mu,'penalty':eps_T}), parameter:
 #     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
@@ -266,7 +274,9 @@ class Model():
         self.node_surfaces={}   # name -->> node labels
         self.element_surfaces={}# name -->> list of (element label, face)
         self.rigid_surfaces={}  # name -->> dict
-        self.contact_pairs=[]   # (penalty, slave, master)
+        self.contact_pairs=[]   # (penalty, slave, master, interaction)
+        self.interactions={}    # name -->> {'mu':..,'penalty':..} or None
+        self.current_interaction=None
         self.ties=[]            # (name, slave, master, params, block, line)
         self.couplings=[]       # dict per *COUPLING (+ *KINEMATIC/...)
 
@@ -320,6 +330,7 @@ def read_model(blocks):
     previous=None
     for b in blocks:
         kw=b.keyword
+        previous_kw=previous
         if previous=='COUPLING' and kw not in ['KINEMATIC','DISTRIBUTING']:
             model.couplings[-1]['block'].error('*COUPLING has to be followed '
                 'by *KINEMATIC or *DISTRIBUTING')
@@ -520,12 +531,67 @@ def read_model(blocks):
                 b.error('rigid surface TYPE=%s not supported' %rtype)
 
         elif kw=='CONTACT PAIR':
+            for p in b.params:
+                if p not in ['PENALTY','INTERACTION']:
+                    b.error('parameter %s not supported (supported: '
+                            'PENALTY, INTERACTION)' %p)
             penalty=to_float(b,require(b,'PENALTY'),b.line)
+            if penalty<=0.0:
+                b.error('PENALTY has to be positive')
+            inter=b.params.get('INTERACTION',None)
+            if inter is not None:
+                inter=inter.upper()
+                if inter not in model.interactions:
+                    b.error('surface interaction %s not defined (define it '
+                            'with *SURFACE INTERACTION before *CONTACT PAIR)'
+                            %inter)
             for d,l in b.data:
                 if len(d)!=2:
                     b.error('*CONTACT PAIR needs: slave, master',l)
                 model.contact_pairs.append((penalty,d[0].upper(),
-                                            d[1].upper(),b,l))
+                                            d[1].upper(),b,l,inter))
+
+        elif kw=='SURFACE INTERACTION':
+            for p in b.params:
+                if p!='NAME':
+                    b.error('parameter %s not supported (supported: NAME)'
+                            %p)
+            name=require(b,'NAME').upper()
+            if name in model.interactions:
+                b.error('surface interaction %s is defined twice' %name)
+            if len(b.data)>0:
+                b.error('*SURFACE INTERACTION has no data lines (use '
+                        '*FRICTION)')
+            model.interactions[name]=None      # frictionless
+            model.current_interaction=name
+
+        elif kw=='FRICTION':
+            if previous_kw!='SURFACE INTERACTION':
+                b.error('*FRICTION has to follow directly a '
+                        '*SURFACE INTERACTION')
+            eps_T=None
+            for p,v in b.params.items():
+                if p=='PENALTY':
+                    eps_T=to_float(b,v,b.line)
+                    if eps_T<=0.0:
+                        b.error('PENALTY (tangential penalty) has to be '
+                                'positive')
+                elif p=='ROUGH':
+                    b.error('ROUGH (no slip) not supported: use a large '
+                            'friction coefficient')
+                else:
+                    b.error('parameter %s not supported (supported: '
+                            'PENALTY = tangential penalty parameter)' %p)
+            if len(b.data)!=1 or len(b.data[0][0])!=1:
+                b.error('one data line with the friction coefficient mu '
+                        'required (no tables: slip rate, pressure or '
+                        'temperature dependence not supported)')
+            d,l=b.data[0]
+            mu=to_float(b,d[0],l)
+            if mu<0.0:
+                b.error('friction coefficient has to be >= 0',l)
+            model.interactions[model.current_interaction]={'mu':mu,
+                                                           'penalty':eps_T}
 
         elif kw=='TIE':
             name=require(b,'NAME')
@@ -874,17 +940,21 @@ def read_contact(filename,model,node_id,ndm):
     # (list, empty if no contact is defined)
     contacts=[]
     seen=set()
-    for (penalty,slave,master,b,l) in model.contact_pairs:
+    for (penalty,slave,master,b,l,inter) in model.contact_pairs:
         if (slave,master) in seen:
             b.error('contact pair %s, %s is defined twice' %(slave,master),l)
         seen.add((slave,master))
-        contacts.append([slave,master,read_contact_pair(filename,model,node_id,ndm,
-                                                penalty,slave,master,b,l)])
+        friction=model.interactions[inter] if inter is not None else None
+        if friction is not None and friction['mu']>0.0 and ndm<2:
+            b.error('friction is only possible in 2d and 3d',l)
+        cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
+                             master,b,l)
+        contacts.append([slave,master,cp,friction])
 
     # a node which is slave in several pairs is allowed (e.g. a corner),
     # but a node may not be slave and master of the same deformable pair
     master_nodes=lambda cp: {n for seg in cp[3] for n in seg}
-    for (slave,master,cp) in contacts:
+    for (slave,master,cp,fr) in contacts:
         if cp[2]=='nts':
             common=sorted(master_nodes(cp).intersection(cp[1]))
             if len(common)>0:
@@ -895,7 +965,7 @@ def read_contact(filename,model,node_id,ndm):
 
     # two-sided contact (body 1 -> body 2 and body 2 -> body 1): possible,
     # but the contact is enforced twice (stiffer, the NTS contact can lock)
-    nts=[(sl,ma,cp) for (sl,ma,cp) in contacts if cp[2]=='nts']
+    nts=[(sl,ma,cp) for (sl,ma,cp,fr) in contacts if cp[2]=='nts']
     for i in range(len(nts)):
         for j in range(i+1,len(nts)):
             (sl1,ma1,cp1),(sl2,ma2,cp2)=nts[i],nts[j]

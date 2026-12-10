@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 ###############################################################################
 # Penalty contact between deformable body and a rigid body
-# (node-to-rigid-surface, frictionless, small strain setting)
+# (node-to-rigid-surface, small strain setting, optional friction)
 #
 # The rigid body is translated by u_R(t)=u_R*factor(t) (load curve).
 # For every slave node A with current position x_A=X_A+u_A a normal gap g_A
@@ -31,10 +31,15 @@
 # is already defined as negative internal force, and K = -d(rsd)/du.
 # Therefore fcont is added to the residual and K_AA to K.
 #
+# Optional Coulomb friction (contact.mu>0, 2d and 3d): see friction.py,
+# the anchor points are fixed to the rigid body (translated by u_R(t))
+#
 # coded by abartels
 ###############################################################################
 
 import numpy as np
+
+from src_FEM.contact.friction import rigid_friction, OPEN, SLIP
 
 
 def rigid_gap_normal(ndm,x,contact,load_factor):
@@ -73,6 +78,16 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
     gap=np.zeros(len(contact.slave_nodes))
     nactive=0
 
+    # friction: state and history (trial values), rigid body translation
+    mu=getattr(contact,'mu',0.0) if ndm>1 else 0.0
+    if mu>0.0:
+        uR=contact.u_R*load_factor
+        uR_n=contact.u_R*contact.lambda_n
+        contact.state=np.full(len(contact.slave_nodes),OPEN)
+        contact.tforce=np.zeros((len(contact.slave_nodes),ndm))
+        contact.hist_trial=[None]*len(contact.slave_nodes)
+        contact.limiter=[]
+
     for ii,node in enumerate(contact.slave_nodes):
         # global dofs of slave node (only displacement dofs 0..ndm-1)
         dofs=[(node-1)*ndf+jj for jj in range(ndm)]
@@ -93,6 +108,26 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
             if dndx is not None:
                 KAA+=eps*g*dndx
             K[np.ix_(dofs,dofs)]+=KAA
+
+            if mu>0.0:
+                # anchor point fixed to the rigid body (body coordinates
+                # X_0, current position X_0+u_R); new contact: position of
+                # the node at the beginning of the increment
+                X0=contact.hist[ii]
+                if X0 is None:
+                    X0=X1[node-1,0:ndm]+u[dofs,1]-uR_n
+                (ff,Kf,state,t,x0_new,limit)=rigid_friction(
+                    x,n,dndx,X0+uR,g,eps,contact.eps_T,mu,
+                    contact.slipdir[ii])
+                contact.slipdir[ii]=t/np.linalg.norm(t) \
+                    if state==SLIP else None
+                fcont[dofs]+=ff
+                K[np.ix_(dofs,dofs)]+=Kf
+                contact.state[ii]=state
+                contact.tforce[ii]=t
+                contact.hist_trial[ii]=x0_new-uR
+                if limit is not None:
+                    contact.limiter.append((dofs,)+limit)
 
     contact.gap=gap
     contact.nactive=nactive

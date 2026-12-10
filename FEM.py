@@ -22,6 +22,7 @@
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
+#   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
@@ -62,6 +63,7 @@ from src_FEM.main.coupling_constraint import rotation_dofs, \
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.contact.penalty_contact_nts import contact_nts
 from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
+from src_FEM.contact.friction import friction_commit, friction_step_length
 
 
 # default folder for the .vtu output files
@@ -108,12 +110,13 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
 
     # contact definition: one contact object per contact pair (list)
     contacts=[]
-    for (slave,master,cp) in contactparameter:
-        contact=input_contact(ndm,nnp,cp)
+    for (slave,master,cp,fric) in contactparameter:
+        contact=input_contact(ndm,nnp,cp,fric)
         contact.name='%s, %s' %(slave,master)
         contact.master=master
         contact.fcont=np.zeros(nall)
         contacts.append(contact)
+    friction=any(c.mu>0.0 for c in contacts)
 
     os.makedirs(output_dir,exist_ok=True)
     io_file_name=os.path.join(output_dir,io_file_name)
@@ -148,6 +151,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         enforce_tie(u,tie)
 
         # newton iteration
+        # (with friction: step length control, see friction_step_length)
         rsn=1.0
         iter1=0
         while (rsn>solveParam.tol and iter1<=solveParam.maxiter):
@@ -174,6 +178,10 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                     contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,
                                   contact.fcont,K)
                 fcont+=contact.fcont
+                if iter1==0:
+                    # friction: the states of the predictor (iteration 0,
+                    # old contact pressure) do not count as confirmed slip
+                    contact.slipdir=[None]*len(contact.slave_nodes)
             e_assembly_time=time.time()
 
             # residual and solution of the linearized system
@@ -181,8 +189,19 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
                 +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
 
+            u_base=u[:,0].copy()
+
             [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
                           solveParam.tol,rsd,K,u,tie)
+
+            # friction: the Newton step is shortened, if a slipping node
+            # would jump over its stick region
+            if friction and rsn>solveParam.tol:
+                alpha=min(friction_step_length(c,u[:,0]-u_base)
+                          for c in contacts)
+                if alpha<1.0:
+                    u[:,0]=u_base+alpha*(u[:,0]-u_base)
+                    print('         # friction: step length %6.4f' %alpha)
             e_solving_time=time.time()
 
             print('Iter.: %2i # Res. 2-norm: %+12.7E '
@@ -202,7 +221,10 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                   %solveParam.maxiter)
 
         # update for new time step: displacements and state variables
+        # (contact friction: anchor points)
         u[:,1]=u[:,0]
+        for contact in contacts:
+            friction_commit(contact,load_factor)
         for ee in range(nel):
             elements[ee].statVar0=list(elements[ee].statVar)
 

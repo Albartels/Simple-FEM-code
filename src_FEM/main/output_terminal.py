@@ -6,6 +6,8 @@
 # coded by abartels
 ###############################################################################
 
+import numpy as np
+
 
 def output_terminal(ndm,ndf,nnp,X1,u,forces):
 
@@ -41,18 +43,28 @@ def output_terminal(ndm,ndf,nnp,X1,u,forces):
 def output_contact(ndm,ndf,contact,fcont):
 
     # gap and contact force of all slave nodes
+    # (with friction: state open/stick/slip and tangential force)
+    friction=getattr(contact,'mu',0.0)>0.0 and hasattr(contact,'state')
     print('*'*72)
     print('*'*3+' C O N T A C T  (penalty, type: %s, pair: %s)'
           %(contact.type,getattr(contact,'name','-')))
+    if friction:
+        print('*'*3+'   Coulomb friction: mu = %g, tangential penalty = %g'
+              %(contact.mu,contact.eps_T))
     print('*'*72)
     text='  Node          Gap'
     for ii in range(ndm):
         text+='    %1i F_contact' %(ii+1)
+    if friction:
+        text+='  State      |F_T|'
     print(text)
     for ii,node in enumerate(contact.slave_nodes):
         text='%6i  %+8.4E' %(node,contact.gap[ii])
         for jj in range(ndm):
             text+='  %+8.4E' %fcont[(node-1)*ndf+jj]
+        if friction:
+            text+='  %-5s  %8.4E' %(['open','stick','slip'][contact.state[ii]],
+                                    np.linalg.norm(contact.tforce[ii]))
         print(text)
     print('\n')
 

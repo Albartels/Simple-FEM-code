@@ -126,9 +126,12 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
 #                right hand side of n1 -->> n2)
 #
 # If no contact is defined (contactparameter=None), None is returned.
+#
+# friction: None (frictionless) or {'mu':mu,'penalty':eps_T} (Coulomb
+# friction, eps_T=None: eps_T=eps, see src_FEM/contact/friction.py)
 ###############################################################################
 
-def input_contact(ndm,nnp,contactparameter):
+def input_contact(ndm,nnp,contactparameter,friction=None):
 
     if contactparameter is None:
         return None
@@ -179,5 +182,23 @@ def input_contact(ndm,nnp,contactparameter):
     # initialize output quantities
     contact.gap=np.zeros(len(contact.slave_nodes))
     contact.nactive=0
+
+    # Coulomb friction: friction coefficient, tangential penalty, history
+    # (anchor point per slave node, None: not in contact) and load factor
+    # of the last converged increment
+    contact.mu=0.0
+    contact.eps_T=contact.penalty
+    if friction is not None:
+        contact.mu=float(friction['mu'])
+        if friction.get('penalty') is not None:
+            contact.eps_T=float(friction['penalty'])
+        if contact.mu<0.0:
+            sys.exit('Error: friction coefficient has to be >= 0')
+        if contact.eps_T<=0.0:
+            sys.exit('Error: tangential penalty has to be positive')
+    contact.hist=[None]*len(contact.slave_nodes)
+    contact.hist_trial=[None]*len(contact.slave_nodes)
+    contact.lambda_n=0.0
+    contact.slipdir=[None]*len(contact.slave_nodes)
 
     return contact
