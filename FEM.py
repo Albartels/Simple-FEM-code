@@ -26,6 +26,7 @@
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
 #   python FEM.py examples/coupling_3d.inp           # RBE2/RBE3 (3d)
+#   python FEM.py examples/tie_contact_coupling_2d.inp  # tie+contact+RBE3
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
 #   python FEM.py -h                                 # help
 #
@@ -246,7 +247,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
                 'freac':freac,'fsur':fsur,'fconstraint':ftie,
                 'elements':elements,'couplings':couplings,'ties':ties,
-                'constraints':tie}
+                'constraints':tie,'contact':contact,'fcont':fcont}
     return u[:,0]
 
 
