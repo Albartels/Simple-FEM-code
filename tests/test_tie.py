@@ -1,0 +1,340 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+###############################################################################
+# Tests for the tie constraints (master-slave coupling of nodes)
+# run with:  python -m pytest tests
+#
+# coded by abartels
+###############################################################################
+
+import os
+import sys
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from src_FEM.main.get_input import input_data
+from src_FEM.main.assembly import assembly
+from src_FEM.main.solve import solve
+from src_FEM.main.tie_constraint import (tie_preprocessing,
+                                         tie_transformation, enforce_tie,
+                                         tie_forces, project_on_quad)
+from src_FEM.main.structured_mesh import block_2d, block_3d
+from src_FEM.main.read_inp import read_inp, InputError
+
+EXAMPLES = os.path.join(os.path.dirname(__file__), '..', 'examples')
+
+
+def input_tie_2d():
+    return read_inp(os.path.join(EXAMPLES, 'tie_2d.inp'))
+
+
+def input_tie_3d():
+    return read_inp(os.path.join(EXAMPLES, 'tie_3d.inp'))
+
+
+def write_inp(tmp_path, text, name='model.inp'):
+    fn = tmp_path/name
+    fn.write_text(text)
+    return str(fn)
+
+E, NU, P = 1000.0, 0.3, 10.0
+
+
+def run(inp, ties=None):
+    # linear static analysis with full load (load factor 1)
+    (name, nparts, nmat, ndf, ndm, nst, nnp, nel, nen, nqp, X1, conn,
+     material_number, material, drlt, drltLoad, neum, neumLoad, b_vec,
+     loadcurve, solveparameter) = inp[:21]
+    if ties is None:
+        ties = inp[22]
+    tie_constr, X1 = tie_preprocessing(ties, X1, ndm, ndf)
+    [elements, solveParam, numallDofs, allDofs, numdrltDofs, drltDofs,
+     numneumDofs, neumDofs, numfreeDofs, freeDofs] = input_data(
+        nmat, nel, nen, ndm, ndf, nst, nnp, material, material_number, conn,
+        X1, drlt, neum, solveparameter)
+    tie = tie_transformation(tie_constr, ndf, nnp, drltDofs)
+
+    u = np.zeros((ndf*nnp, 2))
+    fsur = np.zeros(ndf*nnp)
+    np.add.at(fsur, neumDofs, neumLoad)
+    u[drltDofs, 0] = drltLoad
+    enforce_tie(u, tie)
+    for it in range(4):
+        fint = np.zeros(nnp*ndf)
+        fvol = np.zeros(nnp*ndf)
+        fdyn = np.zeros(nnp*ndf)
+        K = np.zeros((nnp*ndf, nnp*ndf))
+        assembly(ndm, ndf, nen, nst, nnp, nel, nqp, elements, b_vec, u,
+                 fvol, fdyn, fint, K)
+        rsd = np.zeros(ndf*nnp)
+        rsd[freeDofs] = fint[freeDofs]+fvol[freeDofs]+fsur[freeDofs]
+        rsn, u = solve(ndf, nnp, it, numfreeDofs, freeDofs, 1e-10, rsd, K,
+                       u, tie)
+        if rsn < 1e-10:
+            break
+    assert rsn < 1e-10
+    return u[:, 0], X1, elements, tie, rsd
+
+
+def with_formulation(inp, formulation):
+    ties = [dict(t) for t in inp[22]]
+    for t in ties:
+        t['formulation'] = formulation
+    return ties
+
+
+###############################################################################
+# patch tests: homogeneous stress state across non-matching meshes
+###############################################################################
+def test_patch_2d_line_tie_surface_to_surface():
+    inp = input_tie_2d()
+    u, X1, elements, tie, rsd = run(inp)
+    ux, uy = u[0::2], u[1::2]
+    # plane strain, sigma_yy = P, sigma_xx = 0
+    exx = -NU*(1.0+NU)/E*P
+    eyy = (1.0-NU**2)/E*P
+    assert np.allclose(ux, exx*X1[:, 0], atol=1e-12)
+    assert np.allclose(uy, eyy*X1[:, 1], atol=1e-12)
+    for el in elements:
+        sig = np.array(el.statVar[:9]).reshape(3, 3)
+        assert sig[1, 1] == pytest.approx(P, abs=1e-9)
+        assert sig[0, 0] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_patch_3d_surface_tie_surface_to_surface():
+    inp = input_tie_3d()
+    u, X1, elements, tie, rsd = run(inp)
+    ezz = P/E
+    exx = -NU*P/E
+    assert np.allclose(u[0::3], exx*X1[:, 0], atol=1e-12)
+    assert np.allclose(u[1::3], exx*X1[:, 1], atol=1e-12)
+    assert np.allclose(u[2::3], ezz*X1[:, 2], atol=1e-12)
+    for el in elements:
+        sig = np.array(el.statVar[:9]).reshape(3, 3)
+        assert sig[2, 2] == pytest.approx(P, abs=1e-9)
+
+
+def test_node_to_surface_nonmatching_small_error():
+    # node-to-surface does not pass the patch test for non-nested meshes,
+    # the error is small
+    inp = input_tie_2d()
+    u, X1, elements, tie, rsd = run(inp, with_formulation(inp,
+                                                          'node_to_surface'))
+    eyy = (1.0-NU**2)/E*P
+    err = np.max(np.abs(u[1::2]-eyy*X1[:, 1]))/np.max(np.abs(u[1::2]))
+    assert 1e-6 < err < 0.05
+
+
+@pytest.mark.parametrize('formulation', ['node_to_surface',
+                                         'surface_to_surface'])
+def test_3d_both_formulations_converge(formulation):
+    inp = input_tie_3d()
+    u, X1, elements, tie, rsd = run(inp, with_formulation(inp, formulation))
+    # tie forces are in balance (no force is generated by the coupling)
+    ftie = tie_forces(rsd, tie, len(u))
+    assert np.allclose(ftie.reshape(-1, 3).sum(axis=0), 0.0, atol=1e-10)
+    # constraint fulfilled: u_s = C u_m
+    assert np.allclose(u[tie.slaveDofs], tie.Ts.dot(u[tie.indepDofs]))
+
+
+def test_node_to_surface_nested_meshes_exact():
+    # master nodes coincide with slave nodes -> node-to-surface is exact
+    inp = list(input_tie_2d())
+    X_l, conn_l, node_l = block_2d(0.0, 2.0, 0.0, 1.0, 4, 2)
+    X_u, conn_u, node_u = block_2d(0.0, 2.0, 1.0, 2.0, 2, 2,
+                                   node_offset=len(X_l))
+    X1 = np.vstack([X_l, X_u])
+    conn = np.vstack([conn_l, conn_u])
+    ties = [{'type': 'line', 'formulation': 'node_to_surface',
+             'master': [[node_u(i, 0), node_u(i+1, 0)] for i in range(2)],
+             'slave': [node_l(i, 2) for i in range(5)]}]
+    drlt = [[node_l(i, 0), 0, 2] for i in range(5)]+[[1, 0, 1]]
+    neum = [[node_u(i, 2), 0, 2] for i in range(3)]
+    inp[6], inp[7], inp[10], inp[11] = len(X1), len(conn), X1, conn
+    inp[12] = [1]*len(conn)
+    inp[14], inp[15] = np.array(drlt), np.zeros(len(drlt))
+    inp[16], inp[17] = np.array(neum), np.array([0.5*P, P, 0.5*P])
+    u, X1, elements, tie, rsd = run(inp, ties)
+    eyy = (1.0-NU**2)/E*P
+    assert np.allclose(u[1::2], eyy*X1[:, 1], atol=1e-12)
+
+
+###############################################################################
+# projection, adjust, line tie in 3d, overconstraints, chained ties
+###############################################################################
+def test_projection_on_distorted_quad():
+    Xm = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.1], [2.5, 1.5, 0.0],
+                   [-0.2, 1.0, 0.2]])
+    for xi, eta in [(0.3, -0.4), (-0.9, 0.7), (0.0, 0.0)]:
+        N = 0.25*np.array([(1-xi)*(1-eta), (1+xi)*(1-eta), (1+xi)*(1+eta),
+                           (1-xi)*(1+eta)])
+        x = N.dot(Xm)
+        Np, q, xp, dist = project_on_quad(x, Xm)
+        assert np.allclose(q, [xi, eta], atol=1e-10)
+        assert dist == pytest.approx(0.0, abs=1e-12)
+
+
+def test_adjust_moves_slave_nodes_onto_master():
+    inp = input_tie_2d()
+    X1 = np.array(inp[10], dtype=float)
+    ties = [dict(inp[22][0])]
+    ties[0]['formulation'] = 'node_to_surface'
+    ties[0]['adjust'] = True
+    slave = np.unique(ties[0]['slave'])
+    X1[slave-1, 1] += 0.01               # small gap
+    constr, X1a = tie_preprocessing(ties, X1, 2, 2)
+    assert np.allclose(X1a[slave-1, 1], 1.0)
+    assert len(constr) == 2*len(slave)
+
+
+def test_position_tolerance_excludes_far_nodes():
+    inp = input_tie_2d()
+    X1 = np.array(inp[10], dtype=float)
+    ties = [dict(inp[22][0])]
+    ties[0]['formulation'] = 'node_to_surface'
+    ties[0]['adjust'] = False
+    slave = np.unique(ties[0]['slave'])
+    X1[slave[0]-1, 1] -= 0.5             # far away from master
+    constr, X1a = tie_preprocessing(ties, X1, 2, 2)
+    assert len(constr) == 2*(len(slave)-1)
+
+
+def test_line_tie_in_3d():
+    # edge of a fine block tied to the edge of a coarse block (3d line tie)
+    X_l, conn_l, node_l = block_3d(0, 1, 0, 1, 0, 1, 3, 1, 1)
+    X_u, conn_u, node_u = block_3d(0, 1, 0, 1, 1, 2, 2, 1, 1,
+                                   node_offset=len(X_l))
+    X1 = np.vstack([X_l, X_u])
+    ties = [{'type': 'line', 'formulation': 'surface_to_surface',
+             'master': [[node_u(i, 0, 0), node_u(i+1, 0, 0)]
+                        for i in range(2)],
+             'slave': [[node_l(i, 0, 1), node_l(i+1, 0, 1)]
+                       for i in range(3)]}]
+    constr, X1 = tie_preprocessing(ties, X1, 3, 3)
+    assert len(constr) == 3*4
+    # rigid body translation is reproduced: sum of coefficients = 1
+    for sdof, mdofs, coeffs, info in constr:
+        assert sum(coeffs) == pytest.approx(1.0)
+
+
+def test_dirichlet_on_slave_removes_constraint():
+    constraints = [[0, [2], [1.0]], [1, [3], [1.0]]]
+    tie = tie_transformation(constraints, 2, 2, drltDofs=[0])
+    assert tie.slaveDofs == [1]
+
+
+def test_chained_ties_are_resolved():
+    # dof 0 -> dof 1 -> dof 2 (and 3)
+    constraints = [[0, [1], [1.0]], [1, [2, 3], [0.5, 0.5]]]
+    tie = tie_transformation(constraints, 1, 4, drltDofs=[])
+    u = np.zeros((4, 2))
+    u[2, 0], u[3, 0] = 1.0, 3.0
+    enforce_tie(u, tie)
+    assert u[1, 0] == pytest.approx(2.0)
+    assert u[0, 0] == pytest.approx(2.0)
+
+
+def test_cyclic_ties_abort():
+    constraints = [[0, [1], [1.0]], [1, [0], [1.0]]]
+    with pytest.raises(SystemExit):
+        tie_transformation(constraints, 1, 2, drltDofs=[])
+
+
+def test_no_ties_unchanged():
+    constr, X1 = tie_preprocessing([], np.zeros((2, 2)), 2, 2)
+    assert constr == []
+    assert tie_transformation(constr, 2, 2, []) is None
+
+
+###############################################################################
+# input format: *TIE, *SURFACE
+###############################################################################
+def test_read_tie_keyword():
+    ties = input_tie_3d()[22]
+    assert len(ties) == 1
+    t = ties[0]
+    assert t['type'] == 'surface'
+    assert t['formulation'] == 'surface_to_surface'
+    assert t['adjust'] is True
+    assert len(t['master']) == 4 and len(t['slave']) == 9
+    assert all(len(f) == 4 for f in t['master']+t['slave'])
+
+
+TIE_MODEL = """*NODE
+1, 0, 0
+2, 1, 0
+3, 1, 1
+4, 0, 1
+5, 0, 1
+6, 1, 1
+7, 1, 2
+8, 0, 2
+*ELEMENT, TYPE=CPE4, ELSET=ALL
+1, 1, 2, 3, 4
+2, 5, 6, 7, 8
+*SURFACE, NAME=S, TYPE={stype}
+{slave}
+*SURFACE, NAME=M, TYPE=ELEMENT
+2, S1
+*TIE, NAME=T{params}
+S, M
+*MATERIAL, NAME=MAT
+*ELASTIC
+1000, 0.3
+*SOLID SECTION, ELSET=ALL, MATERIAL=MAT
+*STEP
+*STATIC
+1, 1
+*BOUNDARY
+1, 1, 2
+2, 2
+*CLOAD
+7, 2, 1.0
+8, 2, 1.0
+*END STEP
+"""
+
+
+def test_read_tie_node_surface_and_parameters(tmp_path):
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='NODE', slave='3, 4',
+        params=', POSITION TOLERANCE=0.2, ADJUST=NO, TYPE=NODE TO SURFACE'))
+    t = read_inp(fn)[22][0]
+    assert t['type'] == 'line'
+    assert t['formulation'] == 'node_to_surface'
+    assert t['adjust'] is False
+    assert t['position_tolerance'] == pytest.approx(0.2)
+    assert sorted(t['slave']) == [3, 4]
+    assert t['master'] == [[5, 6]]
+    # stacked blocks under tension: both blocks have the same strain
+    u, X1, elements, tie, rsd = run(read_inp(fn))
+    assert u[2*7+1] == pytest.approx(2.0*u[2*3+1])
+
+
+def test_read_tie_errors(tmp_path):
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='ELEMENT', slave='1, S3', params=', TYPE=WRONG'))
+    with pytest.raises(InputError):
+        read_inp(fn)
+    fn = write_inp(tmp_path, TIE_MODEL.format(
+        stype='ELEMENT', slave='1, S3', params='').replace('S, M', 'S, X'))
+    with pytest.raises(InputError):
+        read_inp(fn)
+
+
+@pytest.mark.parametrize('example', ['truss_1d', 'L_shape_plane_strain',
+                                     'beam_3d', 'contact_truss_1d',
+                                     'contact_block_2d', 'contact_nts_2d',
+                                     'tie_2d', 'tie_3d',
+                                     'coupling_2d', 'coupling_3d',
+                                     'tie_contact_coupling_2d',
+                                     'tie_contact_coupling_2pairs_2d',
+                                     'contact_friction_2d'])
+def test_examples_run(example, tmp_path, capsys):
+    sys.path.insert(0, os.path.join(EXAMPLES, '..'))
+    from FEM import fem
+    u = fem(os.path.join(EXAMPLES, example+'.inp'), str(tmp_path))
+    assert np.all(np.isfinite(u))

@@ -8,7 +8,7 @@
 #   (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-#    solveparameter,contactparameter)
+#    solveparameter,contactparameter,ties,couplings)
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -56,9 +56,13 @@
 #
 # Contact (penalty, simplified, see contactparameter below):
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
-#   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S4
+#   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
 #                                       (element faces, CPE4: S1=n1-n2,
-#                                        S2=n2-n3, S3=n3-n4, S4=n4-n1)
+#                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
+#                                        C3D8: S1=n1-n2-n3-n4,
+#                                        S2=n5-n8-n7-n6, S3=n1-n5-n6-n2,
+#                                        S4=n2-n6-n7-n3, S5=n3-n7-n8-n4,
+#                                        S6=n4-n8-n5-n1)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -67,17 +71,56 @@
 #                               radius
 #                               optional: direction of half circle dx, dy [,dz]
 #   *CONTACT PAIR, PENALTY=eps  slave surface, master surface
-#   contactparameter:
+#                               (several pairs: several data lines or
+#                                several *CONTACT PAIR blocks)
+#   *SURFACE INTERACTION, NAME=name     (no data lines)
+#   *FRICTION [, PENALTY=eps_T]         mu   (Coulomb friction coefficient,
+#                                       eps_T: tangential penalty, default:
+#                                       PENALTY of the contact pair)
+#   *CONTACT PAIR, PENALTY=eps [, INTERACTION=name]
+#                               (without INTERACTION or *FRICTION:
+#                                frictionless)
+#   contactparameter: list with one entry [slave,master,parameter,friction]
+#     per pair (slave/master: surface names, friction: None or
+#     {'mu':mu,'penalty':eps_T}), parameter:
 #     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
-#   (None if no contact pair is defined)
+#   (empty list if no contact pair is defined)
+#
+# Tie constraints (master-slave coupling, see tie_constraint.py):
+#   *TIE, NAME=name [, POSITION TOLERANCE=x] [, ADJUST=YES|NO]
+#         [, TYPE=SURFACE TO SURFACE | NODE TO SURFACE]
+#                               slave surface, master surface
+#       master: element surface (2d: line tie, 3d: surface tie)
+#       slave : element surface or node surface (TYPE=NODE, always
+#               node-to-surface)
+#       defaults as in Abaqus: ADJUST=YES, TYPE=SURFACE TO SURFACE,
+#       POSITION TOLERANCE: 5% of the typical master facet size
+#   ties: list of tie definitions (empty list if no tie is defined)
+#
+# Coupling constraints (reference node <-> surface, see
+# coupling_constraint.py):
+#   *COUPLING, CONSTRAINT NAME=name, REF NODE=node|nset, SURFACE=surface
+#              [, INFLUENCE RADIUS=r]
+#   followed by
+#   *KINEMATIC                  (RBE2: rigid coupling)
+#   or
+#   *DISTRIBUTING [, WEIGHTING METHOD=UNIFORM|LINEAR|QUADRATIC|CUBIC]
+#                               (RBE3: weighted average)
+#       data lines (optional): first dof [, last dof]   (default: all dofs)
+#       2d: dofs 1,2 and 6 (rotation about z), 3d: dofs 1-6
+#   The reference node gets rotational dofs (selected in the coupling), which
+#   can be used in *BOUNDARY and *CLOAD (moments).
+#   couplings: list of coupling definitions (empty list if none)
 #
 # coded by abartels
 ###############################################################################
 
 import os
 import numpy as np
+
+from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -90,6 +133,8 @@ ELEMENT_TYPES={
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
     'CPE4':{'S1':(0,1),'S2':(1,2),'S3':(2,3),'S4':(3,0)},
+    'C3D8':{'S1':(0,1,2,3),'S2':(4,7,6,5),'S3':(0,4,5,1),
+            'S4':(1,5,6,2),'S5':(2,6,7,3),'S6':(3,7,4,0)},
 }
 
 # default solver controls
@@ -229,7 +274,11 @@ class Model():
         self.node_surfaces={}   # name -->> node labels
         self.element_surfaces={}# name -->> list of (element label, face)
         self.rigid_surfaces={}  # name -->> dict
-        self.contact_pairs=[]   # (penalty, slave, master)
+        self.contact_pairs=[]   # (penalty, slave, master, interaction)
+        self.interactions={}    # name -->> {'mu':..,'penalty':..} or None
+        self.current_interaction=None
+        self.ties=[]            # (name, slave, master, params, block, line)
+        self.couplings=[]       # dict per *COUPLING (+ *KINEMATIC/...)
 
 
 def node_list(model,block,entries,line):
@@ -278,8 +327,14 @@ def read_model(blocks):
     model=Model()
     current_material=None
 
+    previous=None
     for b in blocks:
         kw=b.keyword
+        previous_kw=previous
+        if previous=='COUPLING' and kw not in ['KINEMATIC','DISTRIBUTING']:
+            model.couplings[-1]['block'].error('*COUPLING has to be followed '
+                'by *KINEMATIC or *DISTRIBUTING')
+        previous=kw
 
         if kw=='HEADING':
             model.heading=' '.join(','.join(d) for d,l in b.data)
@@ -476,15 +531,137 @@ def read_model(blocks):
                 b.error('rigid surface TYPE=%s not supported' %rtype)
 
         elif kw=='CONTACT PAIR':
+            for p in b.params:
+                if p not in ['PENALTY','INTERACTION']:
+                    b.error('parameter %s not supported (supported: '
+                            'PENALTY, INTERACTION)' %p)
             penalty=to_float(b,require(b,'PENALTY'),b.line)
+            if penalty<=0.0:
+                b.error('PENALTY has to be positive')
+            inter=b.params.get('INTERACTION',None)
+            if inter is not None:
+                inter=inter.upper()
+                if inter not in model.interactions:
+                    b.error('surface interaction %s not defined (define it '
+                            'with *SURFACE INTERACTION before *CONTACT PAIR)'
+                            %inter)
             for d,l in b.data:
                 if len(d)!=2:
                     b.error('*CONTACT PAIR needs: slave, master',l)
                 model.contact_pairs.append((penalty,d[0].upper(),
-                                            d[1].upper(),b,l))
+                                            d[1].upper(),b,l,inter))
+
+        elif kw=='SURFACE INTERACTION':
+            for p in b.params:
+                if p!='NAME':
+                    b.error('parameter %s not supported (supported: NAME)'
+                            %p)
+            name=require(b,'NAME').upper()
+            if name in model.interactions:
+                b.error('surface interaction %s is defined twice' %name)
+            if len(b.data)>0:
+                b.error('*SURFACE INTERACTION has no data lines (use '
+                        '*FRICTION)')
+            model.interactions[name]=None      # frictionless
+            model.current_interaction=name
+
+        elif kw=='FRICTION':
+            if previous_kw!='SURFACE INTERACTION':
+                b.error('*FRICTION has to follow directly a '
+                        '*SURFACE INTERACTION')
+            eps_T=None
+            for p,v in b.params.items():
+                if p=='PENALTY':
+                    eps_T=to_float(b,v,b.line)
+                    if eps_T<=0.0:
+                        b.error('PENALTY (tangential penalty) has to be '
+                                'positive')
+                elif p=='ROUGH':
+                    b.error('ROUGH (no slip) not supported: use a large '
+                            'friction coefficient')
+                else:
+                    b.error('parameter %s not supported (supported: '
+                            'PENALTY = tangential penalty parameter)' %p)
+            if len(b.data)!=1 or len(b.data[0][0])!=1:
+                b.error('one data line with the friction coefficient mu '
+                        'required (no tables: slip rate, pressure or '
+                        'temperature dependence not supported)')
+            d,l=b.data[0]
+            mu=to_float(b,d[0],l)
+            if mu<0.0:
+                b.error('friction coefficient has to be >= 0',l)
+            model.interactions[model.current_interaction]={'mu':mu,
+                                                           'penalty':eps_T}
+
+        elif kw=='TIE':
+            name=require(b,'NAME')
+            for d,l in b.data:
+                if len(d)!=2:
+                    b.error('*TIE needs: slave surface, master surface',l)
+                model.ties.append((name,d[0].upper(),d[1].upper(),b,l))
+
+        elif kw=='COUPLING':
+            for p in b.params:
+                if p not in ['CONSTRAINT NAME','REF NODE','SURFACE',
+                             'INFLUENCE RADIUS']:
+                    b.error('parameter %s not supported (supported: '
+                            'CONSTRAINT NAME, REF NODE, SURFACE, INFLUENCE '
+                            'RADIUS)' %p)
+            radius=b.params.get('INFLUENCE RADIUS',None)
+            if radius is not None:
+                radius=to_float(b,radius,b.line)
+                if radius<=0.0:
+                    b.error('INFLUENCE RADIUS has to be positive')
+            model.couplings.append({
+                'name':require(b,'CONSTRAINT NAME'),
+                'ref':require(b,'REF NODE').upper(),
+                'surface':require(b,'SURFACE').upper(),
+                'influence_radius':radius,
+                'type':None,'dofs':None,'weighting':'UNIFORM','block':b})
+
+        elif kw in ['KINEMATIC','DISTRIBUTING']:
+            if len(model.couplings)==0 or \
+                    model.couplings[-1]['type'] is not None:
+                b.error('*%s has to follow directly a *COUPLING' %kw)
+            c=model.couplings[-1]
+            c['type']=kw.lower()
+            if kw=='KINEMATIC':
+                for p in b.params:
+                    b.error('parameter %s not supported for *KINEMATIC' %p)
+            else:
+                for p,v in b.params.items():
+                    if p=='WEIGHTING METHOD':
+                        c['weighting']=(v or '').upper()
+                        if c['weighting'] not in ['UNIFORM','LINEAR',
+                                                  'QUADRATIC','CUBIC']:
+                            b.error('WEIGHTING METHOD=%s not supported '
+                                    '(UNIFORM, LINEAR, QUADRATIC, CUBIC)' %v)
+                    elif p=='COUPLING':
+                        if (v or '').upper()!='CONTINUUM':
+                            b.error('COUPLING=%s not supported (only '
+                                    'CONTINUUM: the coupling nodes have no '
+                                    'rotational dofs)' %v)
+                    else:
+                        b.error('parameter %s not supported for '
+                                '*DISTRIBUTING' %p)
+            dofs=[]
+            for d,l in b.data:
+                if len(d)<1 or len(d)>2:
+                    b.error('data line: first dof [, last dof]',l)
+                d1=to_int(b,d[0],l)
+                d2=to_int(b,d[1],l) if len(d)>1 else d1
+                if d2<d1 or d1<1 or d2>6:
+                    b.error('dofs have to be in 1..6 with first <= last',l)
+                dofs+=list(range(d1,d2+1))
+            c['dofs']=dofs if dofs else None
+            c['dofblock']=b
 
         else:
             b.error('keyword not supported')
+
+    if previous=='COUPLING':
+        model.couplings[-1]['block'].error('*COUPLING has to be followed '
+            'by *KINEMATIC or *DISTRIBUTING')
 
     return model
 
@@ -583,14 +760,25 @@ def read_inp(filename):
         raise InputError('%s: elements without section: %s'
                          %(filename,str(missing[:10])))
 
+    # couplings: rotational dofs of the reference nodes
+    couplings=read_couplings(model,node_id,ndm)
+    rotdofs,nrot=rotation_dofs(couplings,ndm,ndf,nnp)
+
+    def dof_exists(n,dof):
+        return dof<=ndf or (node_id[n],dof) in rotdofs
+
+    def no_dof(n,dof):
+        return InputError('%s: dof %i of node %i does not exist (ndf=%i; '
+            'rotational dofs only exist at reference nodes of a *COUPLING '
+            'with this dof)' %(filename,dof,n,ndf))
+
     # dirichlet boundary conditions (later definition overwrites earlier)
     bc={}
     for (n,dof,value,full) in model.boundary:
-        if dof>ndf:
+        if not dof_exists(n,dof):
             if full:
                 continue    # ENCASTRE/PINNED: only existing dofs
-            raise InputError('%s: dof %i does not exist (ndf=%i)'
-                             %(filename,dof,ndf))
+            raise no_dof(n,dof)
         bc[(node_id[n],dof)]=value
     drlt=np.array([[n,0,dof] for (n,dof) in bc],dtype=int).reshape(-1,3)
     drltLoad=np.array([bc[k] for k in bc],dtype=float)
@@ -598,9 +786,8 @@ def read_inp(filename):
     # neumann boundary conditions (nodal forces are summed up)
     cl={}
     for (n,dof,value) in model.cload:
-        if dof>ndf:
-            raise InputError('%s: dof %i does not exist (ndf=%i)'
-                             %(filename,dof,ndf))
+        if not dof_exists(n,dof):
+            raise no_dof(n,dof)
         cl[(node_id[n],dof)]=cl.get((node_id[n],dof),0.0)+value
     neum=np.array([[n,0,dof] for (n,dof) in cl],dtype=int).reshape(-1,3)
     neumLoad=np.array([cl[k] for k in cl],dtype=float)
@@ -638,19 +825,160 @@ def read_inp(filename):
 
     contactparameter=read_contact(filename,model,node_id,ndm)
 
+    ties=read_ties(model,node_id,ndm)
+
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,
             drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-            solveparameter,contactparameter)
+            solveparameter,contactparameter,ties,couplings)
+
+
+def read_couplings(model,node_id,ndm):
+    couplings=[]
+    names=set()
+    for c in model.couplings:
+        b=c['block']
+        if c['name'].upper() in names:
+            b.error('coupling %s defined twice' %c['name'])
+        names.add(c['name'].upper())
+        if ndm==1:
+            b.error('couplings are not available in 1d')
+        # reference node: node label or node set with exactly one node
+        if c['ref'] in model.nsets:
+            refs=model.nsets[c['ref']]
+            if len(set(refs))!=1:
+                b.error('REF NODE set %s has to contain exactly one node'
+                        %c['ref'])
+            ref=refs[0]
+        else:
+            try:
+                ref=int(c['ref'])
+            except ValueError:
+                b.error('REF NODE %s is neither a node nor a node set'
+                        %c['ref'])
+            if ref not in model.nodes:
+                b.error('REF NODE %i not defined' %ref)
+        # coupling surface: element or node surface
+        if c['surface'] in model.element_surfaces:
+            facets=surface_facets(model,c['surface'],node_id,b,b.line)
+            nodes=sorted({n for f in facets for n in f})
+        elif c['surface'] in model.node_surfaces:
+            facets=None
+            nodes=list(dict.fromkeys(node_id[n] for n in
+                                     model.node_surfaces[c['surface']]))
+        else:
+            b.error('surface %s not defined' %c['surface'])
+        valid=valid_dofs(ndm)
+        dofs=c['dofs'] if c['dofs'] is not None else valid
+        for d in dofs:
+            if d not in valid:
+                c['dofblock'].error('dof %i does not exist in %id (possible '
+                    'dofs: %s)' %(d,ndm,', '.join(map(str,valid))))
+        couplings.append({'name':c['name'],'type':c['type'],
+                          'ref_node':node_id[ref],'nodes':nodes,
+                          'facets':facets,'dofs':sorted(set(dofs)),
+                          'weighting':c['weighting'],
+                          'influence_radius':c['influence_radius']})
+    return couplings
+
+
+def surface_facets(model,name,node_id,block,line):
+    # element surface -->> list of facets (internal node numbers)
+    (faces,bs)=model.element_surfaces[name]
+    facets=[]
+    for (e,face,ls) in faces:
+        etype,cn=model.elements[e]
+        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
+            bs.error('face %s of element type %s not supported'
+                     %(face,etype),ls)
+        facets.append([node_id[cn[ii]] for ii in ELEMENT_FACES[etype][face]])
+    return facets
+
+
+def read_ties(model,node_id,ndm):
+    ties=[]
+    for (name,slave,master,b,l) in model.ties:
+        if ndm==1:
+            b.error('tie constraints are not available in 1d',l)
+        if master not in model.element_surfaces:
+            b.error('master surface %s has to be a surface with '
+                    'TYPE=ELEMENT' %master,l)
+        ttype=b.params.get('TYPE','SURFACE TO SURFACE')
+        ttype=' '.join(ttype.upper().split()) if ttype else ''
+        if ttype not in ['SURFACE TO SURFACE','NODE TO SURFACE']:
+            b.error('TYPE=%s not supported (SURFACE TO SURFACE, '
+                    'NODE TO SURFACE)' %ttype,l)
+        formulation=ttype.lower().replace(' ','_')
+        adjust=(b.params.get('ADJUST','YES') or 'YES').upper()
+        if adjust not in ['YES','NO']:
+            b.error('ADJUST=%s not supported (YES, NO)' %adjust,l)
+        postol=b.params.get('POSITION TOLERANCE',None)
+        postol=None if postol is None else to_float(b,postol,l)
+
+        if slave in model.element_surfaces:
+            slave_ent=surface_facets(model,slave,node_id,b,l)
+        elif slave in model.node_surfaces:
+            # node based slave surface: always node-to-surface
+            slave_ent=[node_id[n] for n in model.node_surfaces[slave]]
+            formulation='node_to_surface'
+        else:
+            b.error('slave surface %s not defined' %slave,l)
+
+        ties.append({'name':name,
+                     'type':'line' if ndm==2 else 'surface',
+                     'formulation':formulation,
+                     'master':surface_facets(model,master,node_id,b,l),
+                     'slave':slave_ent,
+                     'position_tolerance':postol,
+                     'adjust':adjust=='YES',
+                     'dofs':None})
+    return ties
 
 
 def read_contact(filename,model,node_id,ndm):
-    if len(model.contact_pairs)==0:
-        return None
-    if len(model.contact_pairs)>1:
-        raise InputError('%s: only one contact pair supported' %filename)
+    # one entry [slave,master,contactparameter] per contact pair
+    # (list, empty if no contact is defined)
+    contacts=[]
+    seen=set()
+    for (penalty,slave,master,b,l,inter) in model.contact_pairs:
+        if (slave,master) in seen:
+            b.error('contact pair %s, %s is defined twice' %(slave,master),l)
+        seen.add((slave,master))
+        friction=model.interactions[inter] if inter is not None else None
+        if friction is not None and friction['mu']>0.0 and ndm<2:
+            b.error('friction is only possible in 2d and 3d',l)
+        cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
+                             master,b,l)
+        contacts.append([slave,master,cp,friction])
 
-    (penalty,slave,master,b,l)=model.contact_pairs[0]
+    # a node which is slave in several pairs is allowed (e.g. a corner),
+    # but a node may not be slave and master of the same deformable pair
+    master_nodes=lambda cp: {n for seg in cp[3] for n in seg}
+    for (slave,master,cp,fr) in contacts:
+        if cp[2]=='nts':
+            common=sorted(master_nodes(cp).intersection(cp[1]))
+            if len(common)>0:
+                raise InputError('%s: contact pair %s, %s: nodes %s are slave '
+                                 'and master nodes at the same time (self '
+                                 'contact is not supported)'
+                                 %(filename,slave,master,common))
+
+    # two-sided contact (body 1 -> body 2 and body 2 -> body 1): possible,
+    # but the contact is enforced twice (stiffer, the NTS contact can lock)
+    nts=[(sl,ma,cp) for (sl,ma,cp,fr) in contacts if cp[2]=='nts']
+    for i in range(len(nts)):
+        for j in range(i+1,len(nts)):
+            (sl1,ma1,cp1),(sl2,ma2,cp2)=nts[i],nts[j]
+            if (set(cp1[1]) & master_nodes(cp2)) and \
+               (set(cp2[1]) & master_nodes(cp1)):
+                print('Warning: contact pairs (%s, %s) and (%s, %s) are '
+                      'two-sided (each body is slave and master): the '
+                      'contact is enforced twice and can lock'
+                      %(sl1,ma1,sl2,ma2))
+    return contacts
+
+
+def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
     if slave not in model.node_surfaces:
         b.error('slave surface %s has to be a surface with TYPE=NODE'
                 %slave,l)
@@ -680,6 +1008,9 @@ def read_contact(filename,model,node_id,ndm):
             if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
                 bs.error('face %s of element type %s not supported'
                          %(face,etype),ls)
+            if len(ELEMENT_FACES[etype][face])!=2:
+                bs.error('node-to-segment contact only for 2d element faces',
+                         ls)
             (i1,i2)=ELEMENT_FACES[etype][face]
             segments.append([node_id[cn[i1]],node_id[cn[i2]]])
         return [penalty,slave_nodes,'nts',segments]

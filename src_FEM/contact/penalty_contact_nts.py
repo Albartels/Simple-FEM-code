@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 ###############################################################################
 # Penalty contact between two deformable bodies in 2d:
-# node-to-segment (NTS) algorithm, frictionless, small strain setting
+# node-to-segment (NTS) algorithm, small strain setting (optional friction)
 # (the contact kinematics is evaluated in the current configuration x=X+u)
 #
 # slave node x_s, master segment x_1 -->> x_2 (linear)
@@ -33,10 +33,14 @@
 # Sign convention of the code: rsd = fint + fvol + fsur + fcont, where fint
 # is already defined as negative internal force, and K = -d(rsd)/du.
 #
+# Optional Coulomb friction (contact.mu>0): see friction.py
+#
 # coded by abartels
 ###############################################################################
 
 import numpy as np
+
+from src_FEM.contact.friction import nts_friction, OPEN, SLIP
 
 
 def nts_kinematics(xs,x1,x2):
@@ -80,6 +84,16 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
     seg_active=np.zeros(len(contact.slave_nodes),dtype=int)
     nactive=0
 
+    # friction: positions at the beginning of the increment (last converged
+    # state u[:,1]) for new anchor points, state and history (trial values)
+    mu=getattr(contact,'mu',0.0)
+    if mu>0.0:
+        x_n=lambda node: X1[node-1,0:2]+u[[(node-1)*ndf,(node-1)*ndf+1],1]
+        contact.state=np.full(len(contact.slave_nodes),OPEN)
+        contact.tforce=np.zeros(len(contact.slave_nodes))
+        contact.hist_trial=[None]*len(contact.slave_nodes)
+        contact.limiter=[]
+
     for ii,ns in enumerate(contact.slave_nodes):
         xs=x(ns)
 
@@ -106,8 +120,45 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
             fcont[cdofs]+=fc
             K[np.ix_(cdofs,cdofs)]+=Kc
 
+            if mu>0.0:
+                xi0=anchor(contact,ii,jj,ns,n1,n2,x,x_n)
+                s_prev=contact.slipdir[ii]
+                (ff,Kf,state,t,xi0_new,limit)=nts_friction(
+                    xs,x(n1),x(n2),xi0,eps,contact.eps_T,mu,
+                    0.0 if s_prev is None else s_prev)
+                contact.slipdir[ii]=np.sign(t) if state==SLIP else None
+                fcont[cdofs]+=ff
+                K[np.ix_(cdofs,cdofs)]+=Kf
+                contact.state[ii]=state
+                contact.tforce[ii]=t
+                contact.hist_trial[ii]=(jj,xi0_new)
+                if limit is not None:
+                    contact.limiter.append((cdofs,)+limit)
+
     contact.gap=gap
     contact.segment=seg_active
     contact.nactive=nactive
 
     return 0
+
+
+def anchor(contact,ii,jj,ns,n1,n2,x,x_n):
+    # convective coordinate xi_0 of the anchor point of slave node ii on the
+    # (current) master segment jj = n1 -->> n2
+    def project(p,q1,q2):
+        d=q2-q1
+        return np.dot(p-q1,d)/np.dot(d,d)
+
+    h=contact.hist[ii]
+    if h is None:
+        # new contact: anchor at the position of the slave node at the
+        # beginning of the increment (on the segment at that time)
+        return project(x_n(ns),x_n(n1),x_n(n2))
+    (jj0,xi0)=h
+    if jj0==jj:
+        return xi0
+    # the slave node changed the segment: the material anchor point on the
+    # old segment is projected onto the new one (kept fixed in the tangent)
+    (m1,m2)=contact.master_segments[jj0]
+    p=(1.0-xi0)*x(m1)+xi0*x(m2)
+    return project(p,x(n1),x(n2))

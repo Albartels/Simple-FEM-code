@@ -13,7 +13,7 @@ import numpy as np
 import vtk
 
 
-def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor):
+def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor,tag=''):
 
     # only for rigid bodies (node-to-segment: both bodies are deformable)
     if contact.type not in ['plane','circle']:
@@ -90,7 +90,7 @@ def output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor):
         polydata=source.GetOutput()
 
     writer=vtk.vtkXMLPolyDataWriter()
-    vtp_file_name=io_file_name+'rigid_'+str(step)+'.vtp'
+    vtp_file_name=io_file_name+'rigid_'+tag+str(step)+'.vtp'
     writer.SetFileName(vtp_file_name)
     writer.SetInputData(polydata)
     writer.SetDataModeToAscii()

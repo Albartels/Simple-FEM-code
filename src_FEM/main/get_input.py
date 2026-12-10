@@ -14,7 +14,10 @@ import numpy as np
 def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
-        solveparameter):
+        solveparameter,rotdofs=None):
+    # rotdofs: additional rotational dofs of coupling reference nodes
+    #          {(node, abaqus dof): global dof index}, see
+    #          coupling_constraint.py (None: no additional dofs)
     
     # include solveparameter
     solveParam=solve_param()
@@ -62,18 +65,27 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
         elements[e].statVar0=[0 for i in range(nst)] 
     
     # define vector with all dofs
-    numallDofs=nnp*ndf
+    if rotdofs is None:
+        rotdofs={}
+    numallDofs=nnp*ndf+len(rotdofs)
     allDofs=list(range(numallDofs))
+
+    def gdof(node,dof):
+        if dof<=ndf:
+            return (node-1)*ndf+dof-1
+        if (node,dof) in rotdofs:
+            return rotdofs[(node,dof)]
+        sys.exit('Error: dof %i of node %i does not exist' %(dof,node))
 
     numdrltDofs=len(drlt)
     drltDofs=[0]*numdrltDofs
     for ii in range(numdrltDofs):
-        drltDofs[ii]=(drlt[ii][0]-1)*ndf+drlt[ii][2]-1
+        drltDofs[ii]=gdof(drlt[ii][0],drlt[ii][2])
       
     numneumDofs=len(neum)
     neumDofs=[0]*numneumDofs
     for ii in range(numneumDofs):
-        neumDofs[ii]=(neum[ii][0]-1)*ndf+neum[ii][2]-1
+        neumDofs[ii]=gdof(neum[ii][0],neum[ii][2])
             
     
     numfreeDofs=numallDofs-numdrltDofs
@@ -114,9 +126,12 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
 #                right hand side of n1 -->> n2)
 #
 # If no contact is defined (contactparameter=None), None is returned.
+#
+# friction: None (frictionless) or {'mu':mu,'penalty':eps_T} (Coulomb
+# friction, eps_T=None: eps_T=eps, see src_FEM/contact/friction.py)
 ###############################################################################
 
-def input_contact(ndm,nnp,contactparameter):
+def input_contact(ndm,nnp,contactparameter,friction=None):
 
     if contactparameter is None:
         return None
@@ -167,5 +182,23 @@ def input_contact(ndm,nnp,contactparameter):
     # initialize output quantities
     contact.gap=np.zeros(len(contact.slave_nodes))
     contact.nactive=0
+
+    # Coulomb friction: friction coefficient, tangential penalty, history
+    # (anchor point per slave node, None: not in contact) and load factor
+    # of the last converged increment
+    contact.mu=0.0
+    contact.eps_T=contact.penalty
+    if friction is not None:
+        contact.mu=float(friction['mu'])
+        if friction.get('penalty') is not None:
+            contact.eps_T=float(friction['penalty'])
+        if contact.mu<0.0:
+            sys.exit('Error: friction coefficient has to be >= 0')
+        if contact.eps_T<=0.0:
+            sys.exit('Error: tangential penalty has to be positive')
+    contact.hist=[None]*len(contact.slave_nodes)
+    contact.hist_trial=[None]*len(contact.slave_nodes)
+    contact.lambda_n=0.0
+    contact.slipdir=[None]*len(contact.slave_nodes)
 
     return contact

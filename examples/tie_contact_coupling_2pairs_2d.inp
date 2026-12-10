@@ -1,0 +1,194 @@
+*HEADING
+three bodies (2d): tie + two node-to-segment contact pairs + distributing coupling
+** plane strain, CPE4, E=1000, nu=0.3
+**
+** body A [0,1]x[0,1] (4x4) and body B [1,2]x[0,1] (3x5) are connected by a
+**   *TIE (surface to surface) at x=1, the meshes do not match.
+**   A and B are clamped at y=0 (the lower left node of B is tied to the
+**   clamped node of A, so it gets no *BOUNDARY).
+** body C [0.5,1.5]x[1,1.5] (5x2) lies on top of A and B and spans the tie
+**   interface. Its bottom nodes are the slave of a node-to-segment
+**   *CONTACT PAIR on A and of a second *CONTACT PAIR on B (same slave
+**   nodes in both pairs). Same model as tie_contact_coupling_2d.inp,
+**   where the top faces of A and B form one master surface.
+**   C has an initial overlap of 1e-06, so that the contact is active
+**   from the beginning (force control, C is only held by the contact).
+** the top face of C is coupled to reference node 68 at (1, 1.5) by a
+**   *COUPLING / *DISTRIBUTING (RBE3), where the force F2 = -20 acts.
+**   the horizontal rigid body motion of C is suppressed by u1=0 at the
+**   top node 65 of C (the contact is frictionless).
+**
+** Checks: sum of the contact forces on C = 20, reaction at y=0 = 20,
+**   contact active on A and on B, tie condition fulfilled.
+**
+*NODE
+    1, 0, 0
+    2, 0.25, 0
+    3, 0.5, 0
+    4, 0.75, 0
+    5, 1, 0
+    6, 0, 0.25
+    7, 0.25, 0.25
+    8, 0.5, 0.25
+    9, 0.75, 0.25
+   10, 1, 0.25
+   11, 0, 0.5
+   12, 0.25, 0.5
+   13, 0.5, 0.5
+   14, 0.75, 0.5
+   15, 1, 0.5
+   16, 0, 0.75
+   17, 0.25, 0.75
+   18, 0.5, 0.75
+   19, 0.75, 0.75
+   20, 1, 0.75
+   21, 0, 1
+   22, 0.25, 1
+   23, 0.5, 1
+   24, 0.75, 1
+   25, 1, 1
+   26, 1, 0
+   27, 1.33333333333333, 0
+   28, 1.66666666666667, 0
+   29, 2, 0
+   30, 1, 0.2
+   31, 1.33333333333333, 0.2
+   32, 1.66666666666667, 0.2
+   33, 2, 0.2
+   34, 1, 0.4
+   35, 1.33333333333333, 0.4
+   36, 1.66666666666667, 0.4
+   37, 2, 0.4
+   38, 1, 0.6
+   39, 1.33333333333333, 0.6
+   40, 1.66666666666667, 0.6
+   41, 2, 0.6
+   42, 1, 0.8
+   43, 1.33333333333333, 0.8
+   44, 1.66666666666667, 0.8
+   45, 2, 0.8
+   46, 1, 1
+   47, 1.33333333333333, 1
+   48, 1.66666666666667, 1
+   49, 2, 1
+   50, 0.5, 0.999999
+   51, 0.7, 0.999999
+   52, 0.9, 0.999999
+   53, 1.1, 0.999999
+   54, 1.3, 0.999999
+   55, 1.5, 0.999999
+   56, 0.5, 1.249999
+   57, 0.7, 1.249999
+   58, 0.9, 1.249999
+   59, 1.1, 1.249999
+   60, 1.3, 1.249999
+   61, 1.5, 1.249999
+   62, 0.5, 1.499999
+   63, 0.7, 1.499999
+   64, 0.9, 1.499999
+   65, 1.1, 1.499999
+   66, 1.3, 1.499999
+   67, 1.5, 1.499999
+*NODE, NSET=RP_LOAD
+   68, 1, 1.499999
+*ELEMENT, TYPE=CPE4, ELSET=BODY_A
+    1, 1, 2, 7, 6
+    2, 2, 3, 8, 7
+    3, 3, 4, 9, 8
+    4, 4, 5, 10, 9
+    5, 6, 7, 12, 11
+    6, 7, 8, 13, 12
+    7, 8, 9, 14, 13
+    8, 9, 10, 15, 14
+    9, 11, 12, 17, 16
+   10, 12, 13, 18, 17
+   11, 13, 14, 19, 18
+   12, 14, 15, 20, 19
+   13, 16, 17, 22, 21
+   14, 17, 18, 23, 22
+   15, 18, 19, 24, 23
+   16, 19, 20, 25, 24
+*ELEMENT, TYPE=CPE4, ELSET=BODY_B
+   17, 26, 27, 31, 30
+   18, 27, 28, 32, 31
+   19, 28, 29, 33, 32
+   20, 30, 31, 35, 34
+   21, 31, 32, 36, 35
+   22, 32, 33, 37, 36
+   23, 34, 35, 39, 38
+   24, 35, 36, 40, 39
+   25, 36, 37, 41, 40
+   26, 38, 39, 43, 42
+   27, 39, 40, 44, 43
+   28, 40, 41, 45, 44
+   29, 42, 43, 47, 46
+   30, 43, 44, 48, 47
+   31, 44, 45, 49, 48
+*ELEMENT, TYPE=CPE4, ELSET=BODY_C
+   32, 50, 51, 57, 56
+   33, 51, 52, 58, 57
+   34, 52, 53, 59, 58
+   35, 53, 54, 60, 59
+   36, 54, 55, 61, 60
+   37, 56, 57, 63, 62
+   38, 57, 58, 64, 63
+   39, 58, 59, 65, 64
+   40, 59, 60, 66, 65
+   41, 60, 61, 67, 66
+*ELSET, ELSET=A_RIGHT
+4, 8, 12, 16
+*ELSET, ELSET=A_TOP
+13, 14, 15, 16
+*ELSET, ELSET=B_LEFT
+17, 20, 23, 26, 29
+*ELSET, ELSET=B_TOP
+29, 30, 31
+*ELSET, ELSET=C_TOP
+37, 38, 39, 40, 41
+*NSET, NSET=BOTTOM
+1, 2, 3, 4, 5, 27, 28, 29
+*NSET, NSET=C_BOTTOM
+50, 51, 52, 53, 54, 55
+*NSET, NSET=C_FIX
+65
+** tie: A right face (S2) = master, B left face (S4) = slave
+*SURFACE, NAME=A_TIE, TYPE=ELEMENT
+A_RIGHT, S2
+*SURFACE, NAME=B_TIE, TYPE=ELEMENT
+B_LEFT, S4
+*TIE, NAME=AB
+B_TIE, A_TIE
+** contact: two contact pairs, the bottom nodes of C are slave in both
+**   pair 1: C on top of A (master: top faces S3 of A)
+**   pair 2: C on top of B (master: top faces S3 of B)
+*SURFACE, NAME=A_TOP_S, TYPE=ELEMENT
+A_TOP, S3
+*SURFACE, NAME=B_TOP_S, TYPE=ELEMENT
+B_TOP, S3
+*SURFACE, NAME=C_BOTTOM_S, TYPE=NODE
+C_BOTTOM
+*CONTACT PAIR, PENALTY=1e5
+C_BOTTOM_S, A_TOP_S
+C_BOTTOM_S, B_TOP_S
+** distributing coupling: load on the top face of C
+*SURFACE, NAME=C_TOP_S, TYPE=ELEMENT
+C_TOP, S3
+*COUPLING, CONSTRAINT NAME=PRESS, REF NODE=RP_LOAD, SURFACE=C_TOP_S
+*DISTRIBUTING, WEIGHTING METHOD=UNIFORM
+*MATERIAL, NAME=MAT
+*ELASTIC
+1000, 0.3
+*SOLID SECTION, ELSET=BODY_A, MATERIAL=MAT
+*SOLID SECTION, ELSET=BODY_B, MATERIAL=MAT
+*SOLID SECTION, ELSET=BODY_C, MATERIAL=MAT
+*BOUNDARY
+BOTTOM, ENCASTRE
+C_FIX, 1, 1, 0.
+*STEP, INC=4
+*STATIC
+0.25, 1
+*SOLVER CONTROLS
+20, 1e-08
+*CLOAD
+RP_LOAD, 2, -20
+*END STEP
