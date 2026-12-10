@@ -2,7 +2,15 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#de4336">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Malen">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Malen nach Zahlen</title>
 <meta name="claude:search" content="Ein Malen-nach-Zahlen-Spiel für Kinder: Jedes Feld eines Bildes trägt eine Zahl, die zu einer Farbe im Malkasten gehört. Kinder malen mit Pinseln in verschiedenen Strichstärken, Farbeimer oder Radierer, sammeln Punkte und Sterne für richtig ausgemalte Bilder und schalten Stufe für Stufe schwierigere Motive frei. Der Malstand wird gespeichert.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -16,7 +24,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffd54a,#26183a);--ink:light-dark(#2b1d3a,#fff4dc);--mute:light-dark(#6a5430,#cdbbe6);--tin:#de4336;--tin2:#a92b22;--enamel:light-dark(#fffaf0,#3a2a52);--eink:light-dark(#2b1d3a,#fff4dc);--acc:#13a39c;--line:light-dark(#2b1d3a22,#ffffff26)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Fredoka,"Trebuchet MS",system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+body{margin:0;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--bg);color:var(--ink);font:17px/1.5 Fredoka,"Trebuchet MS",system-ui,sans-serif;overflow-x:clip;min-height:100vh}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible+span{outline:3px solid var(--acc);outline-offset:2px}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px max(3vw,12px);flex-wrap:wrap}
@@ -367,6 +375,8 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('pagehide',()=>{if(cur)savePaint()});
 document.fonts&&document.fonts.ready.then(()=>{if(cur&&Bd)overlay()});
 showGal();
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
 (async()=>{try{
   if(!window.claude||!claude.use)return;
