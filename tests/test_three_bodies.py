@@ -63,7 +63,7 @@ def test_model_numbering(res):
 
 
 def test_contact_on_both_bodies(res):
-    contact = res['contact']
+    contact, = res['contacts']
     assert contact.type == 'nts'
     assert list(contact.slave_nodes) == list(C_BOTTOM)
     # all slave nodes of C are in contact (small penetration only)

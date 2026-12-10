@@ -71,11 +71,14 @@
 #                               radius
 #                               optional: direction of half circle dx, dy [,dz]
 #   *CONTACT PAIR, PENALTY=eps  slave surface, master surface
-#   contactparameter:
+#                               (several pairs: several data lines or
+#                                several *CONTACT PAIR blocks)
+#   contactparameter: list with one entry [slave,master,parameter] per
+#     pair (slave/master: surface names), parameter:
 #     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
-#   (None if no contact pair is defined)
+#   (empty list if no contact pair is defined)
 #
 # Tie constraints (master-slave coupling, see tie_constraint.py):
 #   *TIE, NAME=name [, POSITION TOLERANCE=x] [, ADJUST=YES|NO]
@@ -867,12 +870,45 @@ def read_ties(model,node_id,ndm):
 
 
 def read_contact(filename,model,node_id,ndm):
-    if len(model.contact_pairs)==0:
-        return None
-    if len(model.contact_pairs)>1:
-        raise InputError('%s: only one contact pair supported' %filename)
+    # one entry [slave,master,contactparameter] per contact pair
+    # (list, empty if no contact is defined)
+    contacts=[]
+    seen=set()
+    for (penalty,slave,master,b,l) in model.contact_pairs:
+        if (slave,master) in seen:
+            b.error('contact pair %s, %s is defined twice' %(slave,master),l)
+        seen.add((slave,master))
+        contacts.append([slave,master,read_contact_pair(filename,model,node_id,ndm,
+                                                penalty,slave,master,b,l)])
 
-    (penalty,slave,master,b,l)=model.contact_pairs[0]
+    # a node which is slave in several pairs is allowed (e.g. a corner),
+    # but a node may not be slave and master of the same deformable pair
+    master_nodes=lambda cp: {n for seg in cp[3] for n in seg}
+    for (slave,master,cp) in contacts:
+        if cp[2]=='nts':
+            common=sorted(master_nodes(cp).intersection(cp[1]))
+            if len(common)>0:
+                raise InputError('%s: contact pair %s, %s: nodes %s are slave '
+                                 'and master nodes at the same time (self '
+                                 'contact is not supported)'
+                                 %(filename,slave,master,common))
+
+    # two-sided contact (body 1 -> body 2 and body 2 -> body 1): possible,
+    # but the contact is enforced twice (stiffer, the NTS contact can lock)
+    nts=[(sl,ma,cp) for (sl,ma,cp) in contacts if cp[2]=='nts']
+    for i in range(len(nts)):
+        for j in range(i+1,len(nts)):
+            (sl1,ma1,cp1),(sl2,ma2,cp2)=nts[i],nts[j]
+            if (set(cp1[1]) & master_nodes(cp2)) and \
+               (set(cp2[1]) & master_nodes(cp1)):
+                print('Warning: contact pairs (%s, %s) and (%s, %s) are '
+                      'two-sided (each body is slave and master): the '
+                      'contact is enforced twice and can lock'
+                      %(sl1,ma1,sl2,ma2))
+    return contacts
+
+
+def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
     if slave not in model.node_surfaces:
         b.error('slave surface %s has to be a surface with TYPE=NODE'
                 %slave,l)

@@ -97,13 +97,14 @@ In the folder `examples` the following boundary value problems are provided:
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
 | `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 | `tie_contact_coupling_2d.inp` | three bodies: A and B tied (non-matching meshes), C pressed onto both by a distributing coupling (RBE3) with node-to-segment contact |
+| `tie_contact_coupling_2pairs_2d.inp` | as `tie_contact_coupling_2d.inp`, but with two contact pairs (C on A, C on B): identical result |
 
 Own boundary value problems can be defined in the same way.
 
 ### Penalty contact
 Frictionless penalty contact (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).
 
-Input (one contact pair per model):
+Input (several contact pairs are possible):
 
 | Keyword | Data lines |
 |---|---|
@@ -113,6 +114,8 @@ Input (one contact pair per model):
 | `*RIGID SURFACE, NAME=name, TYPE=CIRCLE` | center x, y [, z] / radius / optional: direction of the half circle (not an Abaqus keyword) |
 | `*CONTACT PAIR, PENALTY=eps` | slave surface, master surface |
 | `*BOUNDARY` (in the step) | rigid surface, first dof [, last dof [, value]]: translation of the rigid surface |
+
+Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks, each with its own penalty). Every pair adds its contact forces and stiffness; the forces of each pair are written separately to the terminal (`F_contact` in the .vtu file is the sum of all pairs). With several pairs the rigid surfaces are written to `<name>rigid_<surface>_<step>.vtp`. A node may be slave in several pairs (e.g. a body lying on two other bodies, `examples/tie_contact_coupling_2pairs_2d.inp`). Not possible (error message): the same pair twice, a slave surface which is not of `TYPE=NODE`, nodes which are slave and master of the same pair (self contact). Two-sided contact (each body is slave and master in one of two pairs) gives a warning: the contact is enforced twice and the node-to-segment contact can lock.
 
 #### Contact with a rigid body
 `src_FEM/contact/penalty_contact_rigid.py`: the rigid body is a plane (1D: point, 2D: line, 3D: plane) with gap `g = (x - X_R) . n`, or a circle (2D) / sphere (3D) with gap `g = |x - c| - R`, optionally restricted to a half circle. The rigid body is translated by the values of `*BOUNDARY`, scaled by the load curve. Its current position is written to `<name>rigid_<step>.vtp`, which can be loaded together with the .vtu files in Paraview.
@@ -162,5 +165,5 @@ The surface can be an element surface (weights include the tributary area of the
 The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs).
 

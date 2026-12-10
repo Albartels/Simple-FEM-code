@@ -42,7 +42,8 @@ def output_contact(ndm,ndf,contact,fcont):
 
     # gap and contact force of all slave nodes
     print('*'*72)
-    print('*'*3+' C O N T A C T  (penalty, type: %s)' %contact.type)
+    print('*'*3+' C O N T A C T  (penalty, type: %s, pair: %s)'
+          %(contact.type,getattr(contact,'name','-')))
     print('*'*72)
     text='  Node          Gap'
     for ii in range(ndm):

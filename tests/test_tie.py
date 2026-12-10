@@ -329,7 +329,9 @@ def test_read_tie_errors(tmp_path):
                                      'beam_3d', 'contact_truss_1d',
                                      'contact_block_2d', 'contact_nts_2d',
                                      'tie_2d', 'tie_3d',
-                                     'coupling_2d', 'coupling_3d'])
+                                     'coupling_2d', 'coupling_3d',
+                                     'tie_contact_coupling_2d',
+                                     'tie_contact_coupling_2pairs_2d'])
 def test_examples_run(example, tmp_path, capsys):
     sys.path.insert(0, os.path.join(EXAMPLES, '..'))
     from FEM import fem

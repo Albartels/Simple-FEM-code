@@ -27,6 +27,7 @@
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
 #   python FEM.py examples/coupling_3d.inp           # RBE2/RBE3 (3d)
 #   python FEM.py examples/tie_contact_coupling_2d.inp  # tie+contact+RBE3
+#   python FEM.py examples/tie_contact_coupling_2pairs_2d.inp  # 2 pairs
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
 #   python FEM.py -h                                 # help
 #
@@ -105,8 +106,14 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
     if tie is not None:
         tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
 
-    # contact definition (None: no contact)
-    contact=input_contact(ndm,nnp,contactparameter)
+    # contact definition: one contact object per contact pair (list)
+    contacts=[]
+    for (slave,master,cp) in contactparameter:
+        contact=input_contact(ndm,nnp,cp)
+        contact.name='%s, %s' %(slave,master)
+        contact.master=master
+        contact.fcont=np.zeros(nall)
+        contacts.append(contact)
 
     os.makedirs(output_dir,exist_ok=True)
     io_file_name=os.path.join(output_dir,io_file_name)
@@ -156,13 +163,17 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                      fvol,fdyn,fint,K)
 
             # penalty contact: contact forces and stiffness
+            # (every pair adds its forces and stiffness, the forces of each
+            #  pair are also stored separately for the output)
             fcont=np.zeros(nall)
-            if contact is not None:
+            for contact in contacts:
+                contact.fcont=np.zeros(nall)
                 if contact.type=='nts':
-                    contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K)
+                    contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
                 else:
                     contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,
-                                  fcont,K)
+                                  contact.fcont,K)
+                fcont+=contact.fcont
             e_assembly_time=time.time()
 
             # residual and solution of the linearized system
@@ -178,10 +189,12 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                   '# Ass. Time: %8.8fs # Sol. Time: %8.8fs'
                   %(iter1,rsn,e_assembly_time-s_assembly_time,
                     e_solving_time-e_assembly_time))
-            if contact is not None:
+            for contact in contacts:
                 print('         # active contact nodes: %3i # min. gap: '
-                      '%+12.7E' %(contact.nactive,
-                                  np.nanmin(np.append(contact.gap,np.inf))))
+                      '%+12.7E%s' %(contact.nactive,
+                                    np.nanmin(np.append(contact.gap,np.inf)),
+                                    ' # pair '+contact.name
+                                    if len(contacts)>1 else ''))
             iter1+=1
 
         if rsn>solveParam.tol:
@@ -233,9 +246,16 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             output_reference_nodes(ndm,ndf,couplings,rotdofs,u[:,0],
                                    fsur+freac,ftie)
 
-        if contact is not None:
-            output_rigid_vtk(io_file_name,ndm,step,X1,contact,load_factor)
-            output_contact(ndm,ndf,contact,fcont)
+        # rigid bodies: one .vtp file per rigid surface (with several
+        # contact pairs the name of the rigid surface is added)
+        written=set()
+        for contact in contacts:
+            tag='' if len(contacts)==1 else contact.master.lower()+'_'
+            if contact.master not in written:
+                output_rigid_vtk(io_file_name,ndm,step,X1,contact,
+                                 load_factor,tag)
+                written.add(contact.master)
+            output_contact(ndm,ndf,contact,contact.fcont)
 
         post_time=time.time()
         print('Postprocessing time for %2i. step: %12.8fs \n'
@@ -247,7 +267,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
                 'freac':freac,'fsur':fsur,'fconstraint':ftie,
                 'elements':elements,'couplings':couplings,'ties':ties,
-                'constraints':tie,'contact':contact,'fcont':fcont}
+                'constraints':tie,'contacts':contacts,'fcont':fcont}
     return u[:,0]
 
 
