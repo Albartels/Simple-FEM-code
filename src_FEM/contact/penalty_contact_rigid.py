@@ -82,7 +82,7 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
     mu=getattr(contact,'mu',0.0) if ndm>1 else 0.0
     if mu>0.0:
         uR=contact.u_R*load_factor
-        uR_n=contact.u_R*contact.lambda_n
+        uR_n=getattr(contact,'uR_n',contact.u_R*contact.lambda_n)
         contact.state=np.full(len(contact.slave_nodes),OPEN)
         contact.tforce=np.zeros((len(contact.slave_nodes),ndm))
         contact.hist_trial=[None]*len(contact.slave_nodes)

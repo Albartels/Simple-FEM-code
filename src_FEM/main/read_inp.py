@@ -8,7 +8,9 @@
 #   (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-#    solveparameter,contactparameter,ties,couplings)
+#    solveparameter,contactparameter,ties,couplings,steps)
+#   (the quantities up to couplings describe the first step, steps: all
+#    steps, see read_steps)
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -38,10 +40,12 @@
 #                               (required for truss elements T1D2)
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
-# Supported keywords (history data, one step):
-#   *STEP [, INC=n]             n: maximum number of increments (maxstep,
-#                               default 100); when it is reached, the step
-#                               ends (also before the end of the period)
+# Supported keywords (history data, one or several steps):
+#   *STEP [, INC=n] [, NAME=name]
+#                               n: maximum number of increments (maxstep,
+#                               default max(100, period/dt)); when it is
+#                               reached, the step ends (also before the end
+#                               of the period)
 #   *STATIC [, DIRECT]          dt, time period [, dt_min [, dt_max]]
 #                               automatic incrementation: an increment
 #                               without convergence is repeated with half
@@ -54,17 +58,30 @@
 #                               DIRECT: fixed time increments dt, stop with
 #                               an error without convergence
 #   *SOLVER CONTROLS            maxiter, tol            (no Abaqus keyword)
-#   *BOUNDARY [, AMPLITUDE=name]
+#                               (also for the following steps)
+#   *BOUNDARY [, AMPLITUDE=name] [, OP=MOD|NEW]
 #                               node|nset, first dof [, last dof [, value]]
 #                               node|nset, ENCASTRE | PINNED
 #                               rigid surface, first dof [, last dof [, value]]
 #                               (translation of a rigid surface)
-#   *CLOAD [, AMPLITUDE=name]   node|nset, dof, value
-#   *DLOAD [, AMPLITUDE=name]   elset, BX|BY|BZ, value    (body force)
+#   *CLOAD [, AMPLITUDE=name] [, OP=MOD|NEW]
+#                               node|nset, dof, value
+#   *DLOAD [, AMPLITUDE=name]   elset, BX|BY|BZ, value    (body force, only
+#                               in the model data or the first step)
 #   *END STEP
-#   All prescribed values are scaled with one load curve: the amplitude
-#   referenced in the step, otherwise the only defined amplitude, otherwise
-#   a linear ramp from 0 to 1 over the step time (Abaqus default for *STATIC)
+#   The prescribed values of a step are scaled with one load curve (step
+#   time): the amplitude referenced in the step (value = a(t)*value),
+#   otherwise (only one step) the only defined amplitude, otherwise a linear
+#   ramp over the step from the value at the beginning of the step to the
+#   new value (Abaqus default for *STATIC).
+#   Several steps (as in Abaqus): boundary conditions, loads and rigid
+#   surface translations remain active in the following steps with their
+#   final values until they are redefined; OP=NEW removes the boundary
+#   conditions (the dofs are free at once) or loads (ramped down to zero)
+#   of the previous steps. A new boundary condition starts at the current
+#   displacement. Boundary conditions of the model data hold in all steps.
+#   Each step is solved with its own *STATIC (incrementation); it is not a
+#   staggered scheme: every increment is solved monolithically.
 #
 # Contact (penalty, simplified, see contactparameter below):
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
@@ -274,10 +291,10 @@ class Model():
         self.sections=[]        # list of (elset, material, area)
         self.amplitudes={}      # name -->> array [[t...],[a...]]
         self.amplitude_used=set()
-        self.step=False
-        self.maxstep=None
-        self.static=None        # (dt, total time, dt_min, dt_max)
-        self.direct=False       # *STATIC, DIRECT: fixed time increments
+        self.steps=[]           # list of StepData
+        self.current_step=None
+        self.bc_new=False
+        self.load_new=False
         self.maxiter=DEFAULT_MAXITER
         self.tol=DEFAULT_TOL
         self.boundary=[]        # (node label, dof, value)
@@ -334,6 +351,25 @@ def generate(block,values,line):
     end=to_int(block,values[1],line)
     inc=to_int(block,values[2],line) if len(values)>2 else 1
     return list(range(start,end+1,inc))
+
+
+class StepData():
+    # history data of one *STEP
+    def __init__(self,block,number):
+        self.block=block
+        self.number=number
+        self.name=block.params.get('NAME') or 'Step-%i' %number
+        self.maxstep=None
+        self.static=None        # (dt, time period, dt_min, dt_max)
+        self.direct=False       # *STATIC, DIRECT: fixed time increments
+        self.maxiter=None       # None: as in the previous step
+        self.tol=None
+        self.boundary=[]        # (node label, dof, value, full)
+        self.rigid_boundary=[]  # (rigid surface, dof, value)
+        self.cload=[]           # (node label, dof, value)
+        self.bc_new=False       # *BOUNDARY, OP=NEW
+        self.load_new=False     # *CLOAD, OP=NEW
+        self.amplitude_used=set()
 
 
 def read_model(blocks):
@@ -443,18 +479,29 @@ def read_model(blocks):
             model.amplitudes[name]=np.array([values[0::2],values[1::2]])
 
         elif kw=='STEP':
-            if model.step:
-                b.error('only one *STEP is supported')
-            model.step=True
+            if model.current_step is not None:
+                b.error('*END STEP of the previous step is missing')
+            for p in b.params:
+                if p not in ['INC','NAME']:
+                    b.error('parameter %s not supported (supported: INC, '
+                            'NAME)' %p)
+            st=StepData(b,len(model.steps)+1)
             if 'INC' in b.params:
-                model.maxstep=to_int(b,b.params['INC'],b.line)
+                st.maxstep=to_int(b,b.params['INC'],b.line)
+                if st.maxstep<1:
+                    b.error('INC has to be >= 1')
+            model.steps.append(st)
+            model.current_step=st
 
         elif kw=='STATIC':
+            st=in_step(model,b)
+            if st.static is not None:
+                b.error('only one *STATIC per step')
             for p in b.params:
                 if p!='DIRECT':
                     b.error('parameter %s not supported (supported: DIRECT '
                             '= fixed time increments without cutback)' %p)
-            model.direct='DIRECT' in b.params
+            st.direct='DIRECT' in b.params
             d,l=first_data(b)
             if len(d)<2 or len(d)>4:
                 b.error('*STATIC needs: initial time increment, time period '
@@ -479,21 +526,30 @@ def read_model(blocks):
             if dt_max<dt*(1.0-1.0e-12):
                 b.error('maximum time increment has to be >= initial time '
                         'increment',l)
-            model.static=(dt,period,dt_min,min(dt_max,period))
+            st.static=(dt,period,dt_min,min(dt_max,period))
 
         elif kw=='SOLVER CONTROLS':
+            # in a step: for this and the following steps, otherwise
+            # default of all steps
+            st=model.current_step if model.current_step is not None \
+                else model
             d,l=first_data(b)
-            model.maxiter=to_int(b,d[0],l)
+            st.maxiter=to_int(b,d[0],l)
             if len(d)>1:
-                model.tol=to_float(b,d[1],l)
+                st.tol=to_float(b,d[1],l)
 
         elif kw=='BOUNDARY':
-            read_amplitude_param(model,b)
+            # model data: fixed in all steps; in a step: see read_steps
+            st=model.current_step if model.current_step is not None \
+                else model
+            read_amplitude_param(model,b,st)
+            if read_op(b,st is not model)=='NEW':
+                st.bc_new=True
             for d,l in b.data:
                 if d[0].upper() in model.rigid_surfaces:
                     (dof1,dof2,value)=boundary_dofs(b,d,l)
                     for dof in range(dof1,dof2+1):
-                        model.rigid_boundary.append((d[0].upper(),dof,value))
+                        st.rigid_boundary.append((d[0].upper(),dof,value))
                     continue
                 labels=node_list(model,b,[d[0]],l)
                 if len(d)>1 and d[1].upper() in ['ENCASTRE','PINNED']:
@@ -501,15 +557,19 @@ def read_model(blocks):
                         else [1,2,3]
                     for n in labels:
                         for dof in dofs:
-                            model.boundary.append((n,dof,0.0,True))
+                            st.boundary.append((n,dof,0.0,True))
                     continue
                 (dof1,dof2,value)=boundary_dofs(b,d,l)
                 for n in labels:
                     for dof in range(dof1,dof2+1):
-                        model.boundary.append((n,dof,value,False))
+                        st.boundary.append((n,dof,value,False))
 
         elif kw=='CLOAD':
-            read_amplitude_param(model,b)
+            st=model.current_step if model.current_step is not None \
+                else model
+            read_amplitude_param(model,b,st)
+            if read_op(b,st is not model)=='NEW':
+                st.load_new=True
             for d,l in b.data:
                 if len(d)<3:
                     b.error('*CLOAD needs: node|nset, dof, value',l)
@@ -517,10 +577,15 @@ def read_model(blocks):
                 dof=to_int(b,d[1],l)
                 value=to_float(b,d[2],l)
                 for n in labels:
-                    model.cload.append((n,dof,value))
+                    st.cload.append((n,dof,value))
 
         elif kw=='DLOAD':
-            read_amplitude_param(model,b)
+            # body force: constant (not scaled with the load curve), acts in
+            # all steps -->> only in the model data or in the first step
+            if len(model.steps)>1:
+                b.error('*DLOAD only in the model data or in the first step '
+                        '(the body force acts constantly in all steps)')
+            read_amplitude_param(model,b,model.current_step or model)
             for d,l in b.data:
                 if len(d)<3 or d[1].upper() not in ['BX','BY','BZ']:
                     b.error('*DLOAD needs: elset, BX|BY|BZ, value',l)
@@ -530,7 +595,9 @@ def read_model(blocks):
                 model.body_force.append((comp,to_float(b,d[2],l)))
 
         elif kw=='END STEP':
-            pass
+            if model.current_step is None:
+                b.error('*END STEP without *STEP')
+            model.current_step=None
 
         elif kw=='SURFACE':
             name=require(b,'NAME').upper()
@@ -705,12 +772,36 @@ def read_model(blocks):
     return model
 
 
-def read_amplitude_param(model,block):
+def read_amplitude_param(model,block,st):
+    # amplitude referenced in *BOUNDARY/*CLOAD/*DLOAD of a step (st) or of
+    # the model data (st=model, counts for the first step)
+    for p in block.params:
+        if p not in ['AMPLITUDE','OP']:
+            block.error('parameter %s not supported (supported: AMPLITUDE, '
+                        'OP)' %p)
     if 'AMPLITUDE' in block.params:
         name=block.params['AMPLITUDE'].upper()
         if name not in model.amplitudes:
             block.error('amplitude %s not defined' %name)
-        model.amplitude_used.add(name)
+        st.amplitude_used.add(name)
+
+
+def read_op(block,in_step):
+    # OP=MOD (default): add/modify, OP=NEW: remove the definitions of the
+    # previous steps (only in a step)
+    op=(block.params.get('OP') or 'MOD').upper()
+    if op not in ['MOD','NEW']:
+        block.error('OP=%s not supported (MOD, NEW)' %op)
+    if op=='NEW' and not in_step:
+        block.error('OP=NEW only in a step')
+    return op
+
+
+def in_step(model,block):
+    if model.current_step is None:
+        block.error('*%s has to be defined within *STEP ... *END STEP'
+                    %block.keyword)
+    return model.current_step
 
 
 def boundary_dofs(block,d,line):
@@ -811,25 +902,25 @@ def read_inp(filename):
             'rotational dofs only exist at reference nodes of a *COUPLING '
             'with this dof)' %(filename,dof,n,ndf))
 
-    # dirichlet boundary conditions (later definition overwrites earlier)
-    bc={}
-    for (n,dof,value,full) in model.boundary:
-        if not dof_exists(n,dof):
-            if full:
-                continue    # ENCASTRE/PINNED: only existing dofs
-            raise no_dof(n,dof)
-        bc[(node_id[n],dof)]=value
-    drlt=np.array([[n,0,dof] for (n,dof) in bc],dtype=int).reshape(-1,3)
-    drltLoad=np.array([bc[k] for k in bc],dtype=float)
+    # steps: boundary conditions, loads, rigid body translations, solution
+    # parameter and load curve of every step (see read_steps)
+    if model.current_step is not None:
+        raise InputError('%s: *END STEP of step %s is missing'
+                         %(filename,model.current_step.name))
+    if len(model.steps)==0 or any(st.static is None for st in model.steps):
+        raise InputError('%s: *STEP with *STATIC (dt, total time) required'
+                         %filename)
+    steps=read_steps(filename,model,node_id,dof_exists,no_dof,ndm)
+    st1=steps[0]
 
-    # neumann boundary conditions (nodal forces are summed up)
-    cl={}
-    for (n,dof,value) in model.cload:
-        if not dof_exists(n,dof):
-            raise no_dof(n,dof)
-        cl[(node_id[n],dof)]=cl.get((node_id[n],dof),0.0)+value
-    neum=np.array([[n,0,dof] for (n,dof) in cl],dtype=int).reshape(-1,3)
-    neumLoad=np.array([cl[k] for k in cl],dtype=float)
+    # first step in the format of the single step version (the dofs of the
+    # first step are prescribed from 0: drltLoad, neumLoad = final values)
+    drlt=np.array([[n,0,dof] for (n,dof,keep,v) in st1['bc']],
+                  dtype=int).reshape(-1,3)
+    drltLoad=np.array([v for (n,dof,keep,v) in st1['bc']],dtype=float)
+    neum=np.array([[n,0,dof] for (n,dof,v0,v1) in st1['load']],
+                  dtype=int).reshape(-1,3)
+    neumLoad=np.array([v1 for (n,dof,v0,v1) in st1['load']],dtype=float)
 
     # body force vector
     b_vec=np.zeros(ndm)
@@ -839,31 +930,9 @@ def read_inp(filename):
                              %(filename,['BX','BY','BZ'][comp]))
         b_vec[comp]+=value
 
-    # solution parameter
-    if model.static is None:
-        raise InputError('%s: *STEP with *STATIC (dt, total time) required'
-                         %filename)
-    (dt,stopTime,dt_min,dt_max)=model.static
-    # maximum number of increments (default as in Abaqus: 100, at least
-    # the number of increments with the initial time increment)
-    maxstep=model.maxstep if model.maxstep is not None \
-        else max(100,int(round(stopTime/dt)))
-    solveparameter=[dt,stopTime,model.maxiter,maxstep,model.tol,
-                    dt_min,dt_max,model.direct]
-
-    # load curve
-    if len(model.amplitude_used)>1:
-        raise InputError('%s: only one amplitude per model supported'
-                         %filename)
-    if len(model.amplitude_used)==1:
-        loadcurve=model.amplitudes[model.amplitude_used.pop()]
-    elif len(model.amplitudes)==1:
-        loadcurve=list(model.amplitudes.values())[0]
-    elif len(model.amplitudes)==0:
-        loadcurve=np.array([[0.0,stopTime],[0.0,1.0]])
-    else:
-        raise InputError('%s: several amplitudes defined, but none is '
-                         'referenced' %filename)
+    solveparameter=[st1['dt'],st1['period'],st1['maxiter'],st1['maxstep'],
+                    st1['tol'],st1['dt_min'],st1['dt_max'],st1['direct']]
+    loadcurve=st1['curve']
 
     contactparameter=read_contact(filename,model,node_id,ndm)
 
@@ -872,7 +941,141 @@ def read_inp(filename):
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,
             drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-            solveparameter,contactparameter,ties,couplings)
+            solveparameter,contactparameter,ties,couplings,steps)
+
+
+def read_steps(filename,model,node_id,dof_exists,no_dof,ndm):
+    # Conversion of the steps (internal node numbers). Rules (as in Abaqus):
+    # - boundary conditions of the model data and of the first step are
+    #   prescribed in the first step (from 0), the model data ones stay in
+    #   all steps
+    # - a boundary condition remains active in the following steps with its
+    #   final value ('keep'), until it is redefined ('set': prescribed from
+    #   the current value to the new value) or removed by *BOUNDARY, OP=NEW
+    #   (all boundary conditions of previous steps, the dof is free at the
+    #   beginning of the step)
+    # - a nodal load remains active with its final value, until it is
+    #   redefined (from the old to the new value; several *CLOAD of a node
+    #   and dof in one step are summed up) or removed by *CLOAD, OP=NEW
+    #   (all loads of previous steps are ramped down to zero)
+    # - translations of rigid surfaces: as nodal loads (no OP=NEW)
+    # - load curve of a step (step time): the amplitude referenced in the
+    #   step, otherwise a ramp from 0 to 1 over the step (single step:
+    #   otherwise the only defined amplitude, as before). With an
+    #   amplitude the value is a(t) * value (as in Abaqus), without from
+    #   the value at the beginning to the new value.
+    # - maxiter, tol (*SOLVER CONTROLS): from the previous step, if not
+    #   given; INC: default max(100, period/dt)
+    # Result: list of dicts with
+    #   'bc'   : [(node,dof,keep,value)]  keep=True: value at the beginning
+    #   'load' : [(node,dof,v0,v1)]       from v0 to v1
+    #   'rigid': [(surface,dof,v0,v1)]
+    #   'name','dt','period','dt_min','dt_max','direct','maxiter','tol',
+    #   'maxstep','curve' (2 x n array, step time), 'amplitude' (bool)
+    steps=[]
+    bc_model={}
+    for (n,dof,value,full) in model.boundary:
+        if not dof_exists(n,dof):
+            if full:
+                continue    # ENCASTRE/PINNED: only existing dofs
+            raise no_dof(n,dof)
+    bc_prev={}          # (node,dof) -->> True for active dofs
+    load_prev={}        # (node,dof) -->> final value of the previous step
+    rigid_prev={}       # (surface,dof) -->> final value
+    maxiter,tol=model.maxiter,model.tol
+    single=len(model.steps)==1
+
+    for k,st in enumerate(model.steps):
+        # boundary conditions defined in this step (first step: with model
+        # data, later definition overwrites earlier)
+        defined={}
+        entries=st.boundary if k>0 else model.boundary+st.boundary
+        for (n,dof,value,full) in entries:
+            if not dof_exists(n,dof):
+                if full:
+                    continue
+                raise no_dof(n,dof)
+            defined[(node_id[n],dof)]=value
+        if k==0:
+            for (n,dof,value,full) in model.boundary:
+                if dof_exists(n,dof):
+                    bc_model[(node_id[n],dof)]=True
+        bc=[]
+        if k>0:
+            # active dofs of previous steps, which are not redefined
+            keep=bc_model if st.bc_new else bc_prev
+            for key in keep:
+                if key not in defined:
+                    bc.append(key+(True,None))
+        for key,value in defined.items():
+            bc.append(key+(False,value))
+        bc_prev={(n,dof):True for (n,dof,kp,v) in bc}
+
+        # nodal loads
+        defined={}
+        entries=st.cload if k>0 else model.cload+st.cload
+        for (n,dof,value) in entries:
+            if not dof_exists(n,dof):
+                raise no_dof(n,dof)
+            key=(node_id[n],dof)
+            defined[key]=defined.get(key,0.0)+value
+        load=[]
+        for key,v0 in load_prev.items():
+            if key not in defined:
+                load.append(key+(v0,0.0 if st.load_new else v0))
+        for key,v1 in defined.items():
+            load.append(key+(load_prev.get(key,0.0),v1))
+        load_prev={(n,dof):v1 for (n,dof,v0,v1) in load}
+
+        # rigid surfaces
+        defined={}
+        entries=st.rigid_boundary if k>0 else \
+            model.rigid_boundary+st.rigid_boundary
+        for (name,dof,value) in entries:
+            if dof>ndm:
+                raise InputError('%s: dof %i of rigid surface %s does not '
+                                 'exist' %(filename,dof,name))
+            defined[(name,dof)]=value
+        rigid=[]
+        for key,v0 in rigid_prev.items():
+            if key not in defined:
+                rigid.append(key+(v0,v0))
+        for key,v1 in defined.items():
+            rigid.append(key+(rigid_prev.get(key,0.0),v1))
+        rigid_prev={(name,dof):v1 for (name,dof,v0,v1) in rigid}
+
+        # load curve
+        (dt,period,dt_min,dt_max)=st.static
+        used=set(st.amplitude_used)
+        if k==0:
+            used|=model.amplitude_used
+        if len(used)>1:
+            st.block.error('only one amplitude per step supported')
+        amplitude=True
+        if len(used)==1:
+            curve=model.amplitudes[used.pop()]
+        elif single and len(model.amplitudes)==1:
+            curve=list(model.amplitudes.values())[0]
+        elif single and len(model.amplitudes)>1:
+            raise InputError('%s: several amplitudes defined, but none is '
+                             'referenced' %filename)
+        else:
+            curve=np.array([[0.0,period],[0.0,1.0]])
+            amplitude=False
+
+        if st.maxiter is not None:
+            maxiter=st.maxiter
+        if st.tol is not None:
+            tol=st.tol
+        maxstep=st.maxstep if st.maxstep is not None \
+            else max(100,int(round(period/dt)))
+
+        steps.append({'name':st.name,'bc':bc,'load':load,'rigid':rigid,
+                      'dt':dt,'period':period,'dt_min':dt_min,
+                      'dt_max':dt_max,'direct':st.direct,'maxiter':maxiter,
+                      'tol':tol,'maxstep':maxstep,'curve':curve,
+                      'amplitude':amplitude})
+    return steps
 
 
 def read_couplings(model,node_id,ndm):
@@ -1029,7 +1232,8 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
     if master in model.rigid_surfaces:
         rs=model.rigid_surfaces[master]
         u_R=[0.0]*ndm
-        for (name,dof,value) in model.rigid_boundary:
+        for (name,dof,value) in model.rigid_boundary+(
+                model.steps[0].rigid_boundary if model.steps else []):
             if name==master:
                 if dof>ndm:
                     b.error('dof %i of rigid surface does not exist' %dof)
