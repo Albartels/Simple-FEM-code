@@ -23,6 +23,8 @@
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
+#   python FEM.py examples/contact_cutback_2d.inp    # cutback of dt
+#   python FEM.py examples/contact_press_slide_2d.inp  # 2 steps: press, slide
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
@@ -43,6 +45,7 @@
 #$ conda install -c anaconda vtk
 
 import os
+import sys
 import time
 import argparse
 import numpy as np
@@ -82,7 +85,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
     [io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
         material_number,material,
         drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-        solveparameter,contactparameter,ties,couplings]=read_inp(input_file)
+        solveparameter,contactparameter,ties,couplings,
+        steps]=read_inp(input_file)
 
     # additional rotational dofs of the coupling reference nodes
     [rotdofs,nrot]=rotation_dofs(couplings,ndm,ndf,nnp)
@@ -125,163 +129,345 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
     print('Preprocessing Time: %12.8fs \n' %(solve_time0-start_time))
 
     ###########################################################################
-    # analysis: loop over load steps
+    # analysis: loop over the steps (*STEP) and their increments
     ###########################################################################
 
-    # displacement vector: [:,0] current, [:,1] last converged step
+    # displacement vector: [:,0] current, [:,1] last converged increment
     u=np.zeros((nall,2))
 
-    nsteps=min(solveParam.maxstep,
-               int(round(solveParam.stopTime/solveParam.dt)))
+    def gdof(node,dof):
+        return (node-1)*ndf+dof-1 if dof<=ndf else rotdofs[(node,dof)]
 
-    for step in range(1,nsteps+1):
-        tot_time=step*solveParam.dt
-        load_factor=scale_factor(loadcurve,tot_time)
-        print('Load Time: %6.4f   Step: %2i' %(tot_time,step))
-        print('Load Factor:',load_factor)
+    def ramp(v0,v1,f):
+        # value between the beginning (v0) and the end (v1) of the step
+        return v0*(1.0-f)+v1*f
 
-        # rhs: forces due to neumann load fsur
-        fsur=np.zeros(nall)
-        fsur[neumDofs]=neumLoad*load_factor
+    inc=0              # increments of all steps (numbering of the output)
+    total_time=0.0     # time at the beginning of the step
+    ncut_all=0
+    history=[]         # results at the end of every step
+    freac=np.zeros(nall)
+    ftie=None
+    fsur=np.zeros(nall)
+    fcont=np.zeros(nall)
+    drlt_prev=list(drltDofs)
 
-        # dirichlet boundary: prescribed values for current time
-        u[drltDofs,0]=drltLoad*load_factor
+    for (kstep,stp) in enumerate(steps):
+        solveParam.dt=stp['dt']
+        solveParam.stopTime=stp['period']
+        solveParam.dt_min=stp['dt_min']
+        solveParam.dt_max=stp['dt_max']
+        solveParam.direct=stp['direct']
+        solveParam.maxiter=stp['maxiter']
+        solveParam.tol=stp['tol']
+        solveParam.maxstep=stp['maxstep']
+        loadcurve=stp['curve']
+        amplitude=stp['amplitude']
+        if len(steps)>1:
+            print('=== Step %i: %s (time period %g) ===\n'
+                  %(kstep+1,stp['name'],stp['period']))
 
-        # slave dofs consistent with master dofs: u_s = C u_m
-        enforce_tie(u,tie)
+        # dirichlet dofs: values at the beginning (current displacement,
+        # first step: 0) and at the end of the step; kept boundary
+        # conditions are constant, with an amplitude: v = a(t)*v1
+        drltDofs=[gdof(n,dof) for (n,dof,keep,v) in stp['bc']]
+        drlt_v0=np.array([u[d,1] for d in drltDofs])
+        drlt_v1=np.array([u[d,1] if keep else v
+                          for (d,(n,dof,keep,v)) in zip(drltDofs,stp['bc'])])
+        drlt_keep=np.array([keep for (n,dof,keep,v) in stp['bc']],dtype=bool)
+        if amplitude:
+            drlt_v0[~drlt_keep]=0.0
+        drlt_v0=drlt_v0.reshape(-1); drlt_v1=drlt_v1.reshape(-1)
 
-        # newton iteration
-        # (with friction: step length control, see friction_step_length)
-        rsn=1.0
-        iter1=0
-        while (rsn>solveParam.tol and iter1<=solveParam.maxiter):
+        # set of dirichlet dofs changed: free dofs and constraints
+        if set(drltDofs)!=set(drlt_prev):
+            freeDofs=list(set(allDofs)-set(drltDofs))
+            numfreeDofs=len(freeDofs)
+            tie=tie_transformation(tie_constr+cpl_constr,ndf,nnp,drltDofs,
+                                   nall)
+            if tie is not None:
+                tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
+        drlt_prev=list(drltDofs)
 
-            # assembly of force vectors (internal, volume, dynamic) and
-            # stiffness matrix
-            s_assembly_time=time.time()
-            fint=np.zeros(nall)
-            fvol=np.zeros(nall)
-            fdyn=np.zeros(nall)
-            K=np.zeros((nall,nall))
-            assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
-                     fvol,fdyn,fint,K)
+        # nodal loads (from v0 to v1, with an amplitude: changed loads
+        # a(t)*v1, removed loads linearly to zero, others constant)
+        neumDofs=[gdof(n,dof) for (n,dof,v0,v1) in stp['load']]
+        neum_v0=np.array([v0 for (n,dof,v0,v1) in stp['load']],dtype=float)
+        neum_v1=np.array([v1 for (n,dof,v0,v1) in stp['load']],dtype=float)
 
-            # penalty contact: contact forces and stiffness
-            # (every pair adds its forces and stiffness, the forces of each
-            #  pair are also stored separately for the output)
-            fcont=np.zeros(nall)
+        # rigid surfaces: translations at the beginning and the end
+        rigid={}
+        for (name,dof,v0,v1) in stp['rigid']:
+            rigid.setdefault(name,[]).append((dof,v0,v1))
+
+        def step_values(tstep):
+            # load factor and prescribed values at step time tstep
+            f=scale_factor(loadcurve,tstep)
+            r=tstep/stp['period']       # linear (removed loads)
+            if amplitude:
+                ud=np.where(drlt_keep,drlt_v1,drlt_v1*f)
+                change=neum_v0!=neum_v1
+                fn=np.where(change,np.where(neum_v1==0.0,neum_v0*(1.0-r),
+                                            neum_v1*f),neum_v1)
+            else:
+                ud=ramp(drlt_v0,drlt_v1,f)
+                fn=ramp(neum_v0,neum_v1,f)
             for contact in contacts:
-                contact.fcont=np.zeros(nall)
                 if contact.type=='nts':
-                    contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
-                else:
-                    contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,
-                                  contact.fcont,K)
-                fcont+=contact.fcont
-                if iter1==0:
-                    # friction: the states of the predictor (iteration 0,
-                    # old contact pressure) do not count as confirmed slip
+                    continue
+                uR=np.zeros(ndm)
+                for (dof,v0,v1) in rigid.get(contact.master,[]):
+                    if amplitude:
+                        uR[dof-1]=v1 if v0==v1 else v1*f
+                    else:
+                        uR[dof-1]=ramp(v0,v1,f)
+                contact.u_R=uR
+            return (f,ud,fn)
+
+        # automatic incrementation (see *STATIC in read_inp.py):
+        #   t: step time of the last converged increment, dt: current time
+        #   increment, step: number of converged increments of the step
+        #   no convergence (or a singular system with contact): the
+        #   increment is repeated with dt/2 (cutback), error below dt_min;
+        #   dt is increased by 1.5 (up to dt_max, default: initial dt)
+        #   after two increments with fast convergence. As long as dt is
+        #   not changed, the times are step*dt (as with fixed increments).
+        T=solveParam.stopTime
+        t=0.0
+        dt=solveParam.dt
+        step=0
+        ncut=0           # number of cutbacks
+        uniform=True     # dt not changed yet
+        nfast=0          # consecutive increments with fast convergence
+
+        while T-t>1.0e-12*T:
+            if step>=solveParam.maxstep:
+                # (intended in some examples: INC smaller than period/dt;
+                #  after cutbacks: increase INC in *STEP)
+                print('%s: maximum number of increments (%i) reached at '
+                      'time %g (time period %g)%s'
+                      %('Warning' if ncut>0 else 'Note',solveParam.maxstep,
+                        t,T,', the step is not completed after %i cutbacks: '
+                        'increase INC in *STEP' %ncut if ncut>0 else ''))
+                break
+            if uniform:
+                tot_time=(step+1)*dt
+            else:
+                tot_time=t+dt
+            if tot_time>T*(1.0-1.0e-9):
+                tot_time=T
+            dt_inc=tot_time-t
+            (load_factor,drlt_u,neum_f)=step_values(tot_time)
+            print('Load Time: %6.4f   Step: %2i' %(tot_time,inc+1))
+            print('Load Factor:',load_factor)
+
+            # rhs: forces due to neumann load fsur
+            fsur=np.zeros(nall)
+            fsur[neumDofs]=neum_f
+
+            # dirichlet boundary: prescribed values for current time
+            u[drltDofs,0]=drlt_u
+
+            # slave dofs consistent with master dofs: u_s = C u_m
+            enforce_tie(u,tie)
+
+            # newton iteration
+            # (with friction: step length control, see friction_step_length)
+            rsn=1.0
+            iter1=0
+            failed=None      # error message of the linear solver
+            while (rsn>solveParam.tol and iter1<=solveParam.maxiter):
+
+                # assembly of force vectors (internal, volume, dynamic) and
+                # stiffness matrix
+                s_assembly_time=time.time()
+                fint=np.zeros(nall)
+                fvol=np.zeros(nall)
+                fdyn=np.zeros(nall)
+                K=np.zeros((nall,nall))
+                assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
+                         fvol,fdyn,fint,K)
+
+                # penalty contact: contact forces and stiffness
+                # (every pair adds its forces and stiffness, the forces of
+                #  each pair are also stored separately for the output;
+                #  rigid surfaces: current translation contact.u_R)
+                fcont=np.zeros(nall)
+                for contact in contacts:
+                    contact.fcont=np.zeros(nall)
+                    if contact.type=='nts':
+                        contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
+                    else:
+                        contact_rigid(ndm,ndf,nnp,X1,u,contact,1.0,
+                                      contact.fcont,K)
+                    fcont+=contact.fcont
+                    if iter1==0:
+                        # friction: the states of the predictor (iteration
+                        # 0, old contact pressure) do not count as confirmed
+                        # slip
+                        contact.slipdir=[None]*len(contact.slave_nodes)
+                e_assembly_time=time.time()
+
+                # residual and solution of the linearized system
+                rsd=np.zeros(nall)
+                rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
+                    +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
+
+                u_base=u[:,0].copy()
+
+                try:
+                    [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
+                                  solveParam.tol,rsd,K,u,tie)
+                except SystemExit as err:
+                    # with contact the system can be singular for a wrong
+                    # active set (e.g. contact not yet closed): cutback,
+                    # otherwise it is an error of the model
+                    if len(contacts)==0 or solveParam.direct:
+                        raise
+                    failed=str(err)
+                    break
+                if not np.isfinite(rsn):
+                    failed='residual not finite'
+                    break
+
+                # friction: the Newton step is shortened, if a slipping node
+                # would jump over its stick region
+                if friction and rsn>solveParam.tol:
+                    alpha=min(friction_step_length(c,u[:,0]-u_base)
+                              for c in contacts)
+                    if alpha<1.0:
+                        u[:,0]=u_base+alpha*(u[:,0]-u_base)
+                        print('         # friction: step length %6.4f'
+                              %alpha)
+                e_solving_time=time.time()
+
+                print('Iter.: %2i # Res. 2-norm: %+12.7E '
+                      '# Ass. Time: %8.8fs # Sol. Time: %8.8fs'
+                      %(iter1,rsn,e_assembly_time-s_assembly_time,
+                        e_solving_time-e_assembly_time))
+                for contact in contacts:
+                    print('         # active contact nodes: %3i # min. gap: '
+                          '%+12.7E%s' %(contact.nactive,
+                                        np.nanmin(np.append(contact.gap,
+                                                            np.inf)),
+                                        ' # pair '+contact.name
+                                        if len(contacts)>1 else ''))
+                iter1+=1
+
+            if failed is not None or rsn>solveParam.tol:
+                reason=failed if failed is not None else \
+                    'no convergence within %i iterations' %solveParam.maxiter
+                if solveParam.direct:
+                    sys.exit('Error: %s at time %g (*STATIC, DIRECT: fixed '
+                             'time increments, no cutback)' %(reason,tot_time))
+                # cutback: back to the last converged state (the state
+                # variables and the friction history are taken from there)
+                u[:,0]=u[:,1]
+                for contact in contacts:
                     contact.slipdir=[None]*len(contact.slave_nodes)
-            e_assembly_time=time.time()
+                dt=0.5*dt_inc
+                ncut+=1
+                uniform=False
+                nfast=0
+                print('Cutback: %s, time increment %g -->> %g'
+                      %(reason,dt_inc,dt))
+                if dt<solveParam.dt_min*(1.0-1.0e-12):
+                    sys.exit('Error: %s at time %g, the time increment %g is '
+                             'smaller than the minimum time increment %g'
+                             %(reason,tot_time,dt,solveParam.dt_min))
+                continue
 
-            # residual and solution of the linearized system
-            rsd=np.zeros(nall)
-            rsd[freeDofs]=fint[freeDofs]+fvol[freeDofs] \
-                +fsur[freeDofs]+fdyn[freeDofs]+fcont[freeDofs]
+            t=tot_time
+            step+=1
+            inc+=1
 
-            u_base=u[:,0].copy()
+            # larger time increments after two increments with fast
+            # convergence (up to dt_max)
+            nfast=nfast+1 if iter1<=max(solveParam.maxiter//2,2) else 0
+            if nfast>=2 and dt<solveParam.dt_max*(1.0-1.0e-12):
+                dt=min(1.5*dt,solveParam.dt_max)
+                nfast=0
+                uniform=False
+                print('Time increment increased to %g' %dt)
 
-            [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
-                          solveParam.tol,rsd,K,u,tie)
-
-            # friction: the Newton step is shortened, if a slipping node
-            # would jump over its stick region
-            if friction and rsn>solveParam.tol:
-                alpha=min(friction_step_length(c,u[:,0]-u_base)
-                          for c in contacts)
-                if alpha<1.0:
-                    u[:,0]=u_base+alpha*(u[:,0]-u_base)
-                    print('         # friction: step length %6.4f' %alpha)
-            e_solving_time=time.time()
-
-            print('Iter.: %2i # Res. 2-norm: %+12.7E '
-                  '# Ass. Time: %8.8fs # Sol. Time: %8.8fs'
-                  %(iter1,rsn,e_assembly_time-s_assembly_time,
-                    e_solving_time-e_assembly_time))
+            # update for new time step: displacements and state variables
+            # (contact friction: anchor points, rigid body translation)
+            u[:,1]=u[:,0]
             for contact in contacts:
-                print('         # active contact nodes: %3i # min. gap: '
-                      '%+12.7E%s' %(contact.nactive,
-                                    np.nanmin(np.append(contact.gap,np.inf)),
-                                    ' # pair '+contact.name
-                                    if len(contacts)>1 else ''))
-            iter1+=1
+                friction_commit(contact,1.0)
+            for ee in range(nel):
+                elements[ee].statVar0=list(elements[ee].statVar)
 
-        if rsn>solveParam.tol:
-            print('Warning: no convergence within %i iterations'
-                  %solveParam.maxiter)
+            # reaction forces: equilibrium at dirichlet dofs
+            # (with constraints: forces of the dependent dofs are included)
+            freac=np.zeros(nall)
+            if tie is None:
+                freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
+                                  +fsur[drltDofs]+fdyn[drltDofs]
+                                  +fcont[drltDofs])
+            elif len(drltDofs)>0:
+                freac[drltDofs]=constraint_reactions(
+                    fint+fvol+fsur+fdyn+fcont,tie,drltDofs)
 
-        # update for new time step: displacements and state variables
-        # (contact friction: anchor points)
-        u[:,1]=u[:,0]
-        for contact in contacts:
-            friction_commit(contact,load_factor)
-        for ee in range(nel):
-            elements[ee].statVar0=list(elements[ee].statVar)
+            # constraint forces (ties, couplings) on dependent and master
+            # nodes
+            ftie=tie_forces(rsd,tie,nall) if tie is not None else None
 
-        # reaction forces: equilibrium at dirichlet dofs
-        # (with constraints: forces of the dependent dofs are included)
-        freac=np.zeros(nall)
-        if tie is None:
-            freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
-                              +fsur[drltDofs]+fdyn[drltDofs]+fcont[drltDofs])
-        elif len(drltDofs)>0:
-            freac[drltDofs]=constraint_reactions(fint+fvol+fsur+fdyn+fcont,
-                                                 tie,drltDofs)
+            # rotations of the reference nodes (for the output)
+            rot=None
+            if nrot>0:
+                rot=np.zeros((nnp,3))
+                for (node,dof),gd in rotdofs.items():
+                    rot[node-1,dof-4]=u[gd,0]
 
-        # constraint forces (ties, couplings) on dependent and master nodes
-        ftie=tie_forces(rsd,tie,nall) if tie is not None else None
+            solve_time=time.time()
+            print('Solution time for %2i. step: %12.8fs'
+                  %(inc,solve_time-solve_time0))
+            solve_time0=solve_time
 
-        # rotations of the reference nodes (for the output)
-        rot=None
-        if nrot>0:
-            rot=np.zeros((nnp,3))
-            for (node,dof),gd in rotdofs.items():
-                rot[node-1,dof-4]=u[gd,0]
+            ###################################################################
+            # output: .vtu file and terminal (time: total time)
+            ###################################################################
+            output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,inc,
+                total_time+tot_time,X1,elements,fsur,fvol,fdyn,freac,u,
+                fcont,ftie,rot)
 
-        solve_time=time.time()
-        print('Solution time for %2i. step: %12.8fs'
-              %(step,solve_time-solve_time0))
-        solve_time0=solve_time
+            output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
 
-        #######################################################################
-        # output: .vtu file and terminal
-        #######################################################################
-        output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
-            X1,elements,fsur,fvol,fdyn,freac,u,fcont,ftie,rot)
+            if tie is not None:
+                output_tie(ndf,nnp,tie,ftie)
 
-        output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
+            if len(couplings)>0:
+                output_reference_nodes(ndm,ndf,couplings,rotdofs,u[:,0],
+                                       fsur+freac,ftie)
 
-        if tie is not None:
-            output_tie(ndf,nnp,tie,ftie)
+            # rigid bodies: one .vtp file per rigid surface (with several
+            # contact pairs the name of the rigid surface is added)
+            written=set()
+            for contact in contacts:
+                tag='' if len(contacts)==1 else contact.master.lower()+'_'
+                if contact.master not in written:
+                    output_rigid_vtk(io_file_name,ndm,inc,X1,contact,1.0,tag)
+                    written.add(contact.master)
+                output_contact(ndm,ndf,contact,contact.fcont)
 
-        if len(couplings)>0:
-            output_reference_nodes(ndm,ndf,couplings,rotdofs,u[:,0],
-                                   fsur+freac,ftie)
+            post_time=time.time()
+            print('Postprocessing time for %2i. step: %12.8fs \n'
+                  %(inc,post_time-solve_time0))
 
-        # rigid bodies: one .vtp file per rigid surface (with several
-        # contact pairs the name of the rigid surface is added)
-        written=set()
-        for contact in contacts:
-            tag='' if len(contacts)==1 else contact.master.lower()+'_'
-            if contact.master not in written:
-                output_rigid_vtk(io_file_name,ndm,step,X1,contact,
-                                 load_factor,tag)
-                written.add(contact.master)
-            output_contact(ndm,ndf,contact,contact.fcont)
-
-        post_time=time.time()
-        print('Postprocessing time for %2i. step: %12.8fs \n'
-              %(step,post_time-solve_time0))
+        total_time+=t
+        ncut_all+=ncut
+        history.append({'name':stp['name'],'time':t,'increments':step,
+                        'cutbacks':ncut,'u':u[:,0].copy(),
+                        'freac':freac.copy(),'fsur':fsur.copy(),
+                        'fcont':fcont.copy(),
+                        'contacts':[{'state':np.copy(getattr(c,'state',[])),
+                                     'tforce':np.copy(getattr(c,'tforce',[])),
+                                     'gap':np.copy(c.gap)}
+                                    for c in contacts]})
+        if T-t>1.0e-12*T and len(steps)>1:
+            print('Warning: step %s is not completed, the following steps '
+                  'start from time %g of this step' %(stp['name'],t))
 
     print('Total computation Time: %12.8fs' %(time.time()-start_time))
 
@@ -289,7 +475,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
                 'freac':freac,'fsur':fsur,'fconstraint':ftie,
                 'elements':elements,'couplings':couplings,'ties':ties,
-                'constraints':tie,'contacts':contacts,'fcont':fcont}
+                'constraints':tie,'contacts':contacts,'fcont':fcont,
+                'time':total_time,'increments':inc,'cutbacks':ncut_all,
+                'steps':history}
     return u[:,0]
 
 
