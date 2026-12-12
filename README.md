@@ -4,7 +4,7 @@
 The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
 
 ### Restrictions of the Finite Element Code
-Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface contact between deformable bodies in 3D (see below). 
+Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface and surface-to-surface (mortar) contact between deformable bodies in 3D (see below). 
 
 ### Running the code
 The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
@@ -93,6 +93,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
 | `contact_nts_2d.inp` | elastic block pressed onto an elastic foundation, node-to-segment contact with non-matching meshes |
 | `contact_nts_3d.inp` | 3D: elastic block pressed onto an elastic foundation, node-to-surface contact with non-matching hexahedral meshes |
+| `contact_mortar_3d.inp` | as `contact_nts_3d.inp`, but surface-to-surface (mortar) contact |
 | `tie_2d.inp` | line tie (2D): two non-matching meshes coupled by a tie constraint, patch test |
 | `tie_3d.inp` | surface tie (3D): two non-matching hexahedral meshes coupled by a tie constraint, patch test |
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
@@ -114,7 +115,7 @@ Input (several contact pairs are possible):
 | `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face (master surface of a deformable body, or slave surface: its nodes are the slave nodes; CPE4: `S1`..`S4`, C3D8: `S1`..`S6`, see tie constraints) |
 | `*RIGID SURFACE, NAME=name, TYPE=PLANE` | point x, y [, z] / outward normal nx, ny [, nz] (not an Abaqus keyword) |
 | `*RIGID SURFACE, NAME=name, TYPE=CIRCLE` | center x, y [, z] / radius / optional: direction of the half circle (not an Abaqus keyword) |
-| `*CONTACT PAIR, PENALTY=eps [, INTERACTION=name]` | slave surface, master surface (without `INTERACTION`: frictionless) |
+| `*CONTACT PAIR, PENALTY=eps [, INTERACTION=name] [, TYPE=NODE TO SURFACE \| SURFACE TO SURFACE]` | slave surface, master surface (without `INTERACTION`: frictionless; `TYPE=SURFACE TO SURFACE`: mortar contact in 3D, default: node-to-surface) |
 | `*SURFACE INTERACTION, NAME=name` | no data lines, followed by `*FRICTION` |
 | `*FRICTION [, PENALTY=eps_T]` | friction coefficient mu (Coulomb); `PENALTY`: tangential penalty parameter (not an Abaqus parameter, default: penalty of the contact pair) |
 | `*BOUNDARY` (in the step) | rigid surface, first dof [, last dof [, value]]: translation of the rigid surface |
@@ -131,6 +132,9 @@ Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks
 `src_FEM/contact/penalty_contact_nts3d.py` (theory: `docs/contact_3d_surface_to_surface.md`): the master surface consists of bilinear element faces (C3D8, `S1`..`S6`; the node order is adjusted such that the normal points out of the master body). Every slave node is projected onto the master faces (closest point projection, local Newton iteration); the face with a projection inside and the smallest `|g|` is taken. For `g < 0` the contact force `-eps*g*N` acts on the slave node and the four master nodes, together with the consistent tangent (15x15, including the rotation of the master normal, the movement of the projection point and the warping of the face). Slave nodes on the boundary of the master surface keep the contact within a small extension of the master faces (2% in the face coordinates). Frictionless only (`*FRICTION` with `mu > 0` gives an error message). As in 2D, the node-to-surface contact does not pass the contact patch test for non-matching meshes; the penalty `eps` is a nodal penalty (force/length).
 
 With load control the slave body has to be supported in the first iteration: a gap of exactly zero is not in contact, use a small initial overlap or a prescribed displacement.
+
+#### Surface-to-surface (mortar) contact between deformable bodies (3D)
+`src_FEM/contact/penalty_contact_mortar3d.py` (`*CONTACT PAIR, TYPE=SURFACE TO SURFACE`, theory: `docs/contact_3d_surface_to_surface.md`, section 6): slave and master surface are element surfaces (C3D8 faces). The contact condition is enforced in a weak (integral) sense: with the mortar integrals `D_jk = int N_j N_k dA`, `M_jl = int N_j N^m_l dA` over the overlap of slave and master faces (projection into the plane of the slave face, polygon clipping, triangulation, 7-point rule) every slave node `j` gets a weighted gap `g_j = n_j . (sum_l M_jl x_l - sum_k D_jk x_k)` (`n_j`: averaged slave normal) and the nodal area `A_j = sum_k D_jk`. The contact pressure is `p_j = eps <-g_j>/A_j`, i.e. `eps` is a pressure per length of mean penetration (unlike the nodal penalty of the node-to-surface contact). The forces `-p_j D_jk n_j` (slave) and `p_j M_jl n_j` (master) are in equilibrium, and a constant pressure is transferred exactly across non-matching meshes (contact patch test, `tests/test_contact_mortar3d.py`). The tangent is consistent, including the derivatives of the overlap polygons and projections, which are computed by complex step differentiation for every pair of faces. Frictionless only. The output lists the mean gap `g_j/A_j` and the pressure `p_j` of the slave nodes.
 
 #### Coulomb friction
 `src_FEM/contact/friction.py`, for the rigid plane/circle (2D, 3D) and the node-to-segment contact (2D). Penalty regularized Coulomb law, analogous to elasto-plasticity: every slave node in contact has an anchor (stick) point on the master surface (NTS: convective coordinate on the master segment, rigid body: point fixed to the rigid body). With the tangential gap `g_T` to the anchor point the trial force is `t_tr = eps_T g_T`; for `|t_tr| <= mu p` (`p = -eps g_N`) the node sticks, otherwise it slips with `t = mu p t_tr/|t_tr|` (return mapping) and the anchor point is moved. The anchor points are history variables: they are updated only after convergence of an increment (friction is path dependent, the result depends on the load increments).
@@ -181,5 +185,5 @@ The surface can be an element surface (weights include the tributary area of the
 The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface contact).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface and surface-to-surface contact).
 

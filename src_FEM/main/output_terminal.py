@@ -45,6 +45,8 @@ def output_contact(ndm,ndf,contact,fcont):
     # gap and contact force of all slave nodes
     # (with friction: state open/stick/slip and tangential force)
     friction=getattr(contact,'mu',0.0)>0.0 and hasattr(contact,'state')
+    # mortar contact: mean gap g_j/A_j and contact pressure of slave node j
+    mortar=contact.type=='mortar' and hasattr(contact,'pressure')
     print('*'*72)
     print('*'*3+' C O N T A C T  (penalty, type: %s, pair: %s)'
           %(contact.type,getattr(contact,'name','-')))
@@ -57,6 +59,8 @@ def output_contact(ndm,ndf,contact,fcont):
         text+='    %1i F_contact' %(ii+1)
     if friction:
         text+='  State      |F_T|'
+    if mortar:
+        text+='     Pressure'
     print(text)
     for ii,node in enumerate(contact.slave_nodes):
         text='%6i  %+8.4E' %(node,contact.gap[ii])
@@ -65,6 +69,8 @@ def output_contact(ndm,ndf,contact,fcont):
         if friction:
             text+='  %-5s  %8.4E' %(['open','stick','slip'][contact.state[ii]],
                                     np.linalg.norm(contact.tforce[ii]))
+        if mortar:
+            text+='  %+8.4E' %contact.pressure[ii]
         print(text)
     print('\n')
 

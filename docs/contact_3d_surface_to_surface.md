@@ -502,14 +502,30 @@ Stufe 1: NTS 3D, reibungsfrei (Penalty) — **umgesetzt**
   bei konformen Netzen, Gleichgewicht und quadratische Konvergenz bei nicht-konformen
   Netzen, Face-Orientierung, Beispiel `examples/contact_nts_3d.inp`.
 
-Stufe 2: Mortar-Kontakt 3D (Penalty, reibungsfrei) = eigentliches Surface-to-Surface
-- `src_FEM/contact/penalty_contact_mortar3d.py`; Wiederverwendung von `clip_polygon`,
-  Dreiecksregel und Projektion aus `tie_constraint.py` (ggf. in ein gemeinsames Modul
-  `src_FEM/main/mortar_geometry.py` auslagern).
-- Input: `*CONTACT PAIR, TYPE=SURFACE TO SURFACE` (Abaqus-nah), Slave und Master als
-  Element-Surfaces; ohne `TYPE` in 3D zunächst NTS.
-- Tangente erst Variante (a), dann (d) Complex-Step.
-- Patch-Test muss exakt bestanden werden.
+Stufe 2: Mortar-Kontakt 3D (Penalty, reibungsfrei) = eigentliches Surface-to-Surface — **umgesetzt**
+- `src_FEM/contact/penalty_contact_mortar3d.py`, Input
+  `*CONTACT PAIR, PENALTY=eps, TYPE=SURFACE TO SURFACE` (Slave und Master:
+  Element-Surfaces, Default bleibt NTS wie in Abaqus).
+- Formulierung wie 6.1/6.4: gewichteter Spalt $\tilde g_j = \mathbf n_j\cdot\mathbf d_j$,
+  $\mathbf d_j = \sum_l M_{jl}\mathbf x_l - \sum_k D_{jk}\mathbf x_k$, Standard-Ansätze als
+  Gewichte, $A_j=\sum_k D_{jk}$, $p_j = \varepsilon\langle-\tilde g_j\rangle/A_j$.
+  Residuum = Mortar-Kraft $\mathbf f = [-D,\;M]^T\mathbf z$, $\mathbf z_j = p_j\mathbf n_j$
+  (wie bei Lagrange-Multiplikatoren, nicht der Gradient von $\Pi_c$).
+- Segmentierung: Hilfsebene der Slave-Facette, Sutherland–Hodgman-Clipping,
+  Fächertriangulierung, 7-Punkt-Regel; Projektion der Integrationspunkte entlang der
+  Normalen der Hilfsebene auf Slave- und Master-Facette.
+- Tangente: vollständig (Variante d aus 6.5). $\partial D$, $\partial M$ pro Facettenpaar
+  per Complex Step über alle 24 Koordinaten gleichzeitig (Batch-Dimension, Entscheidungen
+  des Clippings auf dem Realteil); $\partial\mathbf n_j$ ebenso; Rest analytisch
+  (Kettenregel). Ergebnis nicht-symmetrisch, quadratische Konvergenz.
+- Tests (`tests/test_contact_mortar3d.py`): D = M = Massenmatrix bei deckungsgleichen
+  Facetten, Partition der Slave-Facette ($\sum_l M_{jl} = A_j$), Complex-Step gegen FD,
+  Gesamttangente gegen FD (verdrehte, verrauschte Netze), Kontakt-Patch-Test
+  nicht-konform: Mortar exakt (Fehler ~1e-15), NTS mit gleicher Penalty mehrere Prozent
+  Fehler; Beispiel `examples/contact_mortar_3d.inp`.
+- Offene Punkte: Kosten (Assemblierung ~2× NTS durch Complex Step), duale Ansätze,
+  Kanten der Slave-Fläche ohne Master-Überdeckung werden nur anteilig gewichtet
+  (korrekt, aber $A_j$ klein), Suche über Bounding Boxes (brute force).
 
 Stufe 3: Reibung
 - NTS 3D: `friction.py` um 3D-Return-Mapping erweitern (Tangentialvektor statt Skalar).
