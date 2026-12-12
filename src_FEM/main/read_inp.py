@@ -964,10 +964,6 @@ def read_contact(filename,model,node_id,ndm):
             b.error('friction is only possible in 2d and 3d',l)
         cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
                              master,b,l,ctype)
-        if friction is not None and friction['mu']>0.0 and ndm==3 and \
-           cp[2]=='nts':
-            b.error('friction is not implemented for the 3d node-to-surface '
-                    'contact (only frictionless)',l)
         if friction is not None and friction['mu']>0.0 and cp[2]=='mortar':
             b.error('friction is not implemented for the surface-to-surface '
                     'contact (only frictionless)',l)

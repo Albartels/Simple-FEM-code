@@ -528,8 +528,24 @@ Stufe 2: Mortar-Kontakt 3D (Penalty, reibungsfrei) = eigentliches Surface-to-Sur
   (korrekt, aber $A_j$ klein), Suche über Bounding Boxes (brute force).
 
 Stufe 3: Reibung
-- NTS 3D: `friction.py` um 3D-Return-Mapping erweitern (Tangentialvektor statt Skalar).
-- Mortar-Reibung optional.
+- NTS 3D — **umgesetzt** (`nts3d_friction` in `penalty_contact_nts3d.py`):
+  Ankerpunkt $\boldsymbol\xi_0$ (konvektive Koordinaten auf der Master-Facette) als
+  History, tangentialer Spalt als Vektor
+  $\mathbf g_T = (\mathbf 1-\mathbf n\otimes\mathbf n)(\mathbf x_s-\mathbf x_m(\boldsymbol\xi_0))$
+  mit der Normalen am aktuellen Projektionspunkt; Gradient $\mathbf G$ analytisch
+  (inkl. Drehung von $\mathbf n$ und Wandern des Projektionspunkts), Term
+  $\mathbf t\cdot\partial\mathbf G$ per Complex Step; Return Mapping radial in der
+  Tangentialebene; neuer Ankerpunkt nach Gleiten aus
+  $\varepsilon_T\mathbf g_T(\boldsymbol\xi_0) = \mathbf t$ (lokaler Newton). Facettenwechsel:
+  materieller Ankerpunkt wird auf die neue Facette projiziert. Stabilisierung wie 2D
+  (Haft-Tangente bis zur bestätigten Gleitrichtung $\mathbf e\cdot\mathbf e_{prev}>0$,
+  Schrittweitenbegrenzung).
+- Erfahrung: Unter Lastvorgabe mit großen Inkrementen schert der Haft-Prädiktor flache
+  Blöcke so stark, dass Knoten abheben; kleinere Inkremente (z.B. 10) lösen das.
+- Tests: $\mathbf G$ gegen FD, Haft- und Gleit-Tangente gegen FD, Ankerpunkt nach
+  Return Mapping, volles Gleiten ($|\mathbf t| = \mu p$ an jedem Knoten, Resultierende in
+  Bewegungsrichtung), Haften, Beispiel `examples/contact_friction_3d.inp`.
+- Mortar-Reibung: offen.
 
 Stufe 4 (optional): Augmented Lagrange (Uzawa) um den Newton-Löser für genaue
 Kontaktbedingung ohne großes $\varepsilon_N$.

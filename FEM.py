@@ -25,6 +25,7 @@
 #   python FEM.py examples/contact_nts_3d.inp        # node-to-surface 3d
 #   python FEM.py examples/contact_mortar_3d.inp     # surface-to-surface 3d
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
+#   python FEM.py examples/contact_friction_3d.inp   # NTS 3d + friction
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)

@@ -45,10 +45,34 @@
 # Sign convention of the code: rsd = fint + fvol + fsur + fcont, where fint
 # is already defined as negative internal force, and K = -d(rsd)/du.
 #
+# Optional Coulomb friction (contact.mu>0, algorithm as in friction.py):
+# every slave node in contact has an anchor point xi_0 (convective
+# coordinates on its master face, history variable). Tangential gap (vector
+# in the tangent plane at the current projection point xi):
+#   d   = x_s - x_m(xi_0),   P = I - n x n,   g_T = P d
+#   G   = dg_T/du = dd - n x (n.dd + d.dn) - (d.n) dn      (3x15)
+#   dd  = [I, -N_1(xi_0) I, ..., -N_4(xi_0) I]
+#   dn  = -m^ab a_b x (N_a + h_ac D^c)   (rotation of the normal, including
+#                                         the movement of the projection)
+# Return mapping with p = -eps_N g_N, t_tr = eps_T g_T:
+#   stick |t_tr| <= mu p: t = t_tr,           dt = eps_T G
+#   slip:  e = t_tr/|t_tr|, t = mu p e,
+#          dt = -mu eps_N e x N + mu p/|t_tr| eps_T (I - e x e) G
+# Friction force and tangent (non-symmetric):
+#   f_f = -G^T t,   K_f = G^T dt + d(G^T t)/du|_(t fixed)
+# The last term (second derivatives of g_T) is computed by complex step
+# differentiation of G. After slip the anchor is moved such that
+# eps_T g_T = t (local Newton iteration for xi_0).
+# Stabilization of the Newton iteration (stick tangent for nodes without
+# slip in the same direction in the last iteration, step length control)
+# as in friction.py.
+#
 # coded by abartels
 ###############################################################################
 
 import numpy as np
+
+from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # corner coordinates of the bilinear quadrilateral
 XI_A=np.array([-1.0,1.0,1.0,-1.0])
@@ -150,13 +174,153 @@ def nts3d_element(xs,Xm,eps,kin=None):
     return (fc,Kc,xi,g)
 
 
+###############################################################################
+# Coulomb friction (3d node-to-surface)
+###############################################################################
+H_CS=1.0e-30
+
+
+def cnorm(v):
+    # euclidean norm, analytic (complex step)
+    return np.sqrt(np.sum(v*v))
+
+
+def tangential_kinematics(xs,Xm,xi0):
+    # tangential gap g_T (3) and its gradient G (3x15), normal gap g_N and
+    # its gradient N (15) of slave node xs on master face Xm (4x3) with the
+    # anchor xi_0; complex arithmetic possible (complex step)
+    xi=project_on_face(xs,Xm)
+    if xi is None:
+        return None
+    (N,dN)=shape_quad(xi)
+    a=dN@Xm
+    nn=np.cross(a[0],a[1])
+    n=nn/cnorm(nn)
+    gN=np.dot(xs-N@Xm,n)
+    m=a@a.T
+    h=np.zeros((2,2),dtype=Xm.dtype)
+    h[0,1]=h[1,0]=np.dot(D2N@Xm,n)
+    z3=np.zeros(3)
+
+    Nv=np.concatenate([n]+[-N[k]*n for k in range(4)])
+    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(4)])
+       for al in range(2)]
+    Na=[np.concatenate([z3]+[dN[al,k]*n for k in range(4)])
+        for al in range(2)]
+    mi=np.linalg.inv(m)
+    Ai=np.linalg.inv(m-gN*h)
+    D=[sum(Ai[al,be]*(T[be]+gN*Na[be]) for be in range(2))
+       for al in range(2)]
+    # derivative of the normal (3x15)
+    dn=0.0
+    for al in range(2):
+        w=Na[al]+h[al,0]*D[0]+h[al,1]*D[1]
+        for be in range(2):
+            dn=dn-mi[al,be]*np.outer(a[be],w)
+
+    (N0,_)=shape_quad(np.asarray(xi0,dtype=float))
+    d=xs-N0@Xm
+    dd=np.hstack([np.eye(3)]+[-N0[k]*np.eye(3) for k in range(4)])
+    dn_=np.dot(d,n)
+    gT=d-dn_*n
+    G=dd-np.outer(n,n@dd+d@dn)-dn_*dn
+    return (gT,G,gN,Nv,xi)
+
+
+def anchor_after_slip(xs,Xm,xi,t,eps_T,xi0):
+    # anchor xi_0 with eps_T P (x_s - x_m(xi_0)) = t: the tangential
+    # components (tangent vectors a_al at the projection point xi) of
+    # x_s - x_m(xi_0) - t/eps_T vanish
+    (N,dN)=shape_quad(xi)
+    a=dN@Xm
+    y=xs-t/eps_T
+    z=np.array(xi0,dtype=float)
+    for _ in range(30):
+        (Nz,dNz)=shape_quad(z)
+        r=a@(y-Nz@Xm)
+        J=a@(dNz@Xm).T
+        dz=np.linalg.solve(J,r)
+        z=z+dz
+        if np.max(np.abs(dz))<1.0e-13:
+            break
+    return z
+
+
+def nts3d_friction(xs,Xm,xi0,eps_N,eps_T,mu,e_prev=None):
+    # friction force (residual contribution, 15 components), tangent, state,
+    # tangential force vector t, new anchor xi_0 and step length limiter
+    # e_prev: slip direction of the last iteration (None: none)
+    (gT,G,gN,Nv,xi)=tangential_kinematics(xs,Xm,xi0)
+    p=-eps_N*gN
+    t_tr=eps_T*gT
+    nt=np.linalg.norm(t_tr)
+
+    slip_tangent=False
+    if nt<=mu*p:
+        state=STICK
+        t=t_tr
+        dt=eps_T*G
+    else:
+        state=SLIP
+        e=t_tr/nt
+        t=mu*p*e
+        slip_tangent=not (TANGENT=='previous' and
+                          (e_prev is None or np.dot(e,e_prev)<=0.0))
+        if not slip_tangent:
+            # no slip in this direction in the last iteration: stick tangent
+            # (stabilization)
+            dt=eps_T*G
+        else:
+            dt=-mu*eps_N*np.outer(e,Nv) \
+                +mu*p/nt*eps_T*(np.eye(3)-np.outer(e,e))@G
+
+    # second derivatives of g_T: d(G^T t)/du at fixed t (complex step)
+    q=np.concatenate([xs,Xm.ravel()]).astype(complex)
+    Kt=np.zeros((15,15))
+    for kk in range(15):
+        qc=q.copy()
+        qc[kk]+=1j*H_CS
+        Gc=tangential_kinematics(qc[0:3],qc[3:].reshape(4,3),xi0)[1]
+        Kt[:,kk]=(Gc.T@t).imag/H_CS
+
+    f=-G.T@t
+    Kf=G.T@dt+Kt
+    xi0_new=np.array(xi0,dtype=float) if state==STICK else \
+        anchor_after_slip(xs,Xm,xi,t,eps_T,xi0)
+    limit=None
+    if state==SLIP and slip_tangent:
+        limit=(e@G,nt/eps_T,mu*p/eps_T)
+    return (f,Kf,state,t,xi0_new,limit)
+
+
+def anchor3d(contact,ii,jj,ns,x,x_n):
+    # convective coordinates xi_0 of the anchor point of slave node ii on
+    # the (current) master face jj
+    faces=contact.master_segments
+    h=contact.hist[ii]
+    if h is None:
+        # new contact: anchor at the projection of the slave node at the
+        # beginning of the increment (on the face at that time)
+        Xn=np.array([x_n(nn) for nn in faces[jj]])
+        xi0=project_on_face(x_n(ns),Xn)
+        if xi0 is None:
+            xi0=project_on_face(x(ns),np.array([x(nn) for nn in faces[jj]]))
+        return xi0
+    (jj0,xi0)=h
+    if jj0==jj:
+        return xi0
+    # the slave node changed the face: the material anchor point on the old
+    # face is projected onto the new one (kept fixed in the tangent)
+    (N0,_)=shape_quad(xi0)
+    pnt=N0@np.array([x(nn) for nn in faces[jj0]])
+    z=project_on_face(pnt,np.array([x(nn) for nn in faces[jj]]))
+    return xi0 if z is None else z
+
+
 def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
 
     if ndm!=3:
         raise SystemExit('Error: node-to-surface contact (3d) requires ndm=3')
-    if getattr(contact,'mu',0.0)>0.0:
-        raise SystemExit('Error: friction is not implemented for the 3d '
-                         'node-to-surface contact')
 
     eps=contact.penalty
     dofs=lambda node: [(node-1)*ndf+d for d in range(3)]
@@ -175,6 +339,16 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     gap=np.full(len(contact.slave_nodes),np.nan)
     seg_active=np.zeros(len(contact.slave_nodes),dtype=int)
     nactive=0
+
+    # friction: positions at the beginning of the increment (last converged
+    # state u[:,1]) for new anchor points, state and history (trial values)
+    mu=getattr(contact,'mu',0.0)
+    if mu>0.0:
+        x_n=lambda node: X1[node-1,0:3]+u[dofs(node),1]
+        contact.state=np.full(len(contact.slave_nodes),OPEN)
+        contact.tforce=np.zeros((len(contact.slave_nodes),3))
+        contact.hist_trial=[None]*len(contact.slave_nodes)
+        contact.limiter=[]
 
     for ii,ns in enumerate(contact.slave_nodes):
         xs=x(ns)
@@ -208,6 +382,20 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             cdofs=dofs(ns)+[d for nn in faces[jj] for d in dofs(nn)]
             fcont[cdofs]+=fc
             K[np.ix_(cdofs,cdofs)]+=Kc
+
+            if mu>0.0:
+                xi0=anchor3d(contact,ii,jj,ns,x,x_n)
+                (ff,Kf,state,t,xi0_new,limit)=nts3d_friction(
+                    xs,Xf[jj],xi0,eps,contact.eps_T,mu,contact.slipdir[ii])
+                contact.slipdir[ii]=t/np.linalg.norm(t) if state==SLIP \
+                    else None
+                fcont[cdofs]+=ff
+                K[np.ix_(cdofs,cdofs)]+=Kf
+                contact.state[ii]=state
+                contact.tforce[ii]=t
+                contact.hist_trial[ii]=(jj,xi0_new)
+                if limit is not None:
+                    contact.limiter.append((cdofs,)+limit)
 
     contact.gap=gap
     contact.segment=seg_active

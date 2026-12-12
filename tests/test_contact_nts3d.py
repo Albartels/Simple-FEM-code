@@ -30,6 +30,9 @@ sys.path.insert(0, ROOT)
 from FEM import fem
 from src_FEM.main.read_inp import read_inp, InputError
 from src_FEM.contact.penalty_contact_nts import nts_element
+from src_FEM.contact.friction import STICK, SLIP
+from src_FEM.contact.penalty_contact_nts3d import tangential_kinematics, \
+    nts3d_friction
 from src_FEM.contact.penalty_contact_nts3d import nts3d_kinematics, \
     nts3d_element, shape_quad
 
@@ -157,7 +160,7 @@ def consistent_forces(grid, size, p):
 
 def two_blocks(nel_lower, nel_upper, x_upper=((0, 0, 1), (1, 1, 2)),
                penalty=1e6, load='pressure', p=-10.0, uz=-0.01, inc=1,
-               friction='', ctype=''):
+               friction='', ctype='', shift=None):
     # lower block [0,1]^3 (master: top face S2), upper block (slave: bottom
     # face S1, element surface), lower block bottom supported in z,
     # rigid body motions in x, y suppressed at the bottom corners
@@ -195,7 +198,13 @@ def two_blocks(nel_lower, nel_upper, x_upper=((0, 0, 1), (1, 1, 2)),
             '*STEP, INC=%i' % inc, '*STATIC', '%g, 1.0' % (1.0/inc),
             '*SOLVER CONTROLS', '15, 1e-9']
     size = np.subtract(x_upper[1], x_upper[0])
-    if load == 'pressure':
+    if load == 'pressure' and shift is not None:
+        # the top of the upper block is moved by shift=(dx,dy)
+        txt += ['*BOUNDARY', 'UPPER_TOP, 1, 1, %.15g' % shift[0],
+                'UPPER_TOP, 2, 2, %.15g' % shift[1], '*CLOAD']
+        txt += ['%i, 3, %.15g' % nf
+                for nf in consistent_forces(gB, size, p)]
+    elif load == 'pressure':
         # the upper block is held in x, y at two top corners
         txt += ['*BOUNDARY', '%i, 1, 2, 0.' % gB[0, 0, -1],
                 '%i, 2, 2, 0.' % gB[-1, 0, -1], '*CLOAD']
@@ -315,9 +324,142 @@ def test_face_orientation(tmp_path):
         assert np.cross(X[2]-X[0], X[3]-X[1])[2] > 0.0
 
 
-def test_error_friction_3d(tmp_path):
+def test_friction_is_read_3d(tmp_path):
     text, gA, gB = two_blocks((1, 1, 1), (1, 1, 1), friction='0.3')
     fn = tmp_path/'m.inp'
     fn.write_text(text)
-    with pytest.raises(InputError, match='friction is not implemented'):
-        read_inp(str(fn))
+    assert read_inp(str(fn))[21][0][3]['mu'] == 0.3
+
+
+###############################################################################
+# 5) Coulomb friction
+###############################################################################
+XS_F = np.array([0.4, 0.55, -0.06])
+XI0 = np.array([-0.15, 0.05])
+
+
+def fd_matrix(fun, q, h=1e-6):
+    # -d fun/dq (central differences)
+    return np.array([-(fun(q+h*e)-fun(q-h*e))/(2*h)
+                     for e in np.eye(len(q))]).T
+
+
+def test_tangential_gap_gradient():
+    # g_T is perpendicular to the normal, G = dg_T/du (finite differences)
+    q = np.concatenate([XS_F, XM.ravel()])
+    gT, G, gN, Nv, xi = tangential_kinematics(XS_F, XM, XI0)
+    n = nts3d_kinematics(XS_F, XM)[2]
+    assert abs(gT@n) < 1e-14 and np.linalg.norm(gT) > 0.05
+    G_fd = -fd_matrix(lambda r: tangential_kinematics(
+        r[:3], r[3:].reshape(4, 3), XI0)[0], q)
+    assert np.allclose(G, G_fd, atol=1e-8)
+
+
+@pytest.mark.parametrize('mu,state', [(5.0, STICK), (0.1, SLIP)])
+def test_friction_force_and_tangent(mu, state):
+    # consistent tangent for stick and slip (slip direction of the last
+    # iteration = current direction: slip tangent)
+    q = np.concatenate([XS_F, XM.ravel()])
+    out = nts3d_friction(XS_F, XM, XI0, 1e3, 1e3, mu)
+    t = out[3]
+    (f, K, st, t, xi0_new, limit) = nts3d_friction(XS_F, XM, XI0, 1e3, 1e3,
+                                                  mu, e_prev=t)
+    assert st == state
+    K_fd = fd_matrix(lambda r: nts3d_friction(
+        r[:3], r[3:].reshape(4, 3), XI0, 1e3, 1e3, mu, e_prev=t)[0], q)
+    assert np.allclose(K, K_fd, rtol=0, atol=1e-7*np.abs(K).max())
+    # equilibrium of the friction forces
+    assert np.allclose(f.reshape(5, 3).sum(axis=0), 0.0, atol=1e-12)
+    if state == SLIP:
+        # |t| = mu p, the new anchor point gives eps_T g_T = t
+        p = -1e3*nts3d_kinematics(XS_F, XM)[1]
+        assert np.linalg.norm(t) == pytest.approx(mu*p, rel=1e-12)
+        gT = tangential_kinematics(XS_F, XM, xi0_new)[0]
+        assert np.allclose(1e3*gT, t, atol=1e-10)
+    else:
+        assert np.array_equal(xi0_new, XI0)
+
+
+# flat upper block 0.6 x 0.6 x 0.2 inside of the lower block (the slave
+# surface stays on the master surface when it slides, small friction moment:
+# no lift-off), total normal force
+FN = 10.0*0.36
+
+
+def friction_blocks(tmp_path, mu, shift, inc=10, name='model.inp'):
+    # upper block (3x3) pressed onto the lower block (2x2) with P=-10 and
+    # moved sideways at the top (non-matching meshes, small initial overlap)
+    # load increments: with large increments the stick predictor shears the
+    # flat block so much that it lifts off and the Newton iteration fails
+    d = 1e-5
+    text, gA, gB = two_blocks((2, 2, 1), (3, 3, 1),
+                              x_upper=((0.15, 0.2, 1-d), (0.75, 0.8, 1.2-d)),
+                              penalty=1e5, p=-10.0, inc=inc,
+                              friction='%g' % mu, shift=shift)
+    # first increment: nodes with a small contact force switch between open
+    # and closed a few times
+    text = text.replace('15, 1e-9', '30, 1e-9')
+    res, out = run(tmp_path, text, name)
+    return res, out, gA, gB
+
+
+def test_full_slip_3d(tmp_path):
+    mu = 0.1
+    shift = np.array([0.03, 0.04])
+    res, out, gA, gB = friction_blocks(tmp_path, mu, shift)
+    assert 'no convergence' not in out
+    c = res['contacts'][0]
+    assert list(c.state) == [SLIP]*16
+    # every slave node: |t| = mu p, p = -eps g_N (normal force), t in the
+    # tangent plane of the master face (which is only slightly tilted)
+    assert np.allclose(np.linalg.norm(c.tforce, axis=1), -mu*1e5*c.gap,
+                       rtol=1e-10)
+    assert np.all(np.abs(c.tforce[:, 2]) < 1e-2*np.linalg.norm(c.tforce,
+                                                               axis=1))
+    f = res['fcont'].reshape(-1, NDF)[gB[:, :, 0].ravel()-1]
+    assert np.sum(f[:, 2]) == pytest.approx(FN, rel=1e-6)
+    # friction force t (on the master; -t on the slave) in the direction of
+    # the motion of the upper block (0.6, 0.8); the slip directions of the
+    # single nodes deviate by about 1 degree (the master surface is dragged
+    # along, lateral expansion). The resultant of fcont also contains the
+    # normal forces on the slightly tilted master surface.
+    FT = np.sum(c.tforce, axis=0)
+    assert FT[:2]/np.linalg.norm(FT[:2]) == \
+        pytest.approx(shift/np.linalg.norm(shift), abs=1e-2)
+    assert np.sum(np.linalg.norm(c.tforce, axis=1)) == \
+        pytest.approx(mu*FN, rel=1e-3)
+    assert np.linalg.norm(FT) == pytest.approx(mu*FN, rel=1e-3)
+    FTs = np.sum(f[:, :2], axis=0)
+    assert FTs@shift < 0.0
+    # equilibrium: slave and master contact forces
+    assert np.allclose(res['fcont'].reshape(-1, NDF).sum(axis=0), 0.0,
+                       atol=1e-9)
+
+
+def test_stick_3d(tmp_path):
+    res, out, gA, gB = friction_blocks(tmp_path, 0.5, (1e-5, 0.0))
+    assert 'no convergence' not in out
+    c = res['contacts'][0]
+    assert list(c.state) == [STICK]*16
+    f = res['fcont'].reshape(-1, NDF)[gB[:, :, 0].ravel()-1]
+    assert np.all(np.linalg.norm(f[:, :2], axis=1) < 0.5*f[:, 2])
+
+
+def test_friction_example(tmp_path):
+    # examples/contact_friction_3d.inp: block pressed and pushed sideways,
+    # at the end all contact nodes slip with |t| = mu p
+    res, out = run(tmp_path, open(os.path.join(
+        EXAMPLES, 'contact_friction_3d.inp')).read(),
+        'contact_friction_3d.inp')
+    assert 'no convergence' not in out
+    c = res['contacts'][0]
+    assert c.mu == 0.3 and c.nactive == 36
+    assert list(c.state) == [SLIP]*36
+    assert np.allclose(np.linalg.norm(c.tforce, axis=1), -0.3*1e5*c.gap,
+                       rtol=1e-10)
+    f = res['fcont'].reshape(-1, NDF)
+    assert np.allclose(f.sum(axis=0), 0.0, atol=1e-8)
+    # the block is pushed in (0.8, 0.6): friction on the block acts against
+    slave = np.array(c.slave_nodes)
+    FT = f[slave-1, :2].sum(axis=0)
+    assert FT@np.array([0.8, 0.6]) < 0.0
