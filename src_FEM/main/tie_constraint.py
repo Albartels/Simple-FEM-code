@@ -52,6 +52,7 @@
 ###############################################################################
 
 import numpy as np
+import scipy.sparse as sp
 import sys
 
 
@@ -455,7 +456,8 @@ def tie_transformation(constraints, ndf, nnp, drltDofs, nall=None,
     drltSet = set(drltDofs)
 
     # dependency matrix A: row of slave dof contains the coefficients
-    A = np.identity(nall)
+    # (sparse: collected as triplets, identity for the independent dofs)
+    Arows, Acols, Avals = [], [], []
     slaveDofs = []
     owner = {}
     for con in constraints:
@@ -497,26 +499,37 @@ def tie_transformation(constraints, ndf, nnp, drltDofs, nall=None,
                 sys.exit('Error: boundary condition on dependent dof (%s)'
                          % describe(info, sdof, ndf))
         owner[sdof] = info
-        A[sdof, sdof] = 0.0
         for mdof, c in zip(mdofs, coeffs):
             if abs(c) > coeff_tol:
-                A[sdof, mdof] += c
+                Arows.append(sdof)
+                Acols.append(mdof)
+                Avals.append(c)
         slaveDofs.append(sdof)
 
     if len(slaveDofs) == 0:
         return None
 
+    slaveSet = set(slaveDofs)
+    ident = np.array([ii for ii in range(nall) if ii not in slaveSet],
+                     dtype=np.int64)
+    A = sp.coo_matrix((np.concatenate([Avals, np.ones(len(ident))]),
+                       (np.concatenate([Arows, ident]).astype(np.int64),
+                        np.concatenate([Acols, ident]).astype(np.int64))),
+                      shape=(nall, nall)).tocsr()
+
     # resolve chained constraints (master dof is slave of another constraint)
     T = A.copy()
     for ii in range(len(slaveDofs)+1):
-        if not np.any(np.abs(T[:, slaveDofs]) > coeff_tol):
+        Tslave = abs(T.tocsc()[:, slaveDofs])
+        if Tslave.nnz == 0 or Tslave.max() <= coeff_tol:
             break
         T = A.dot(T)
     else:
         sys.exit('Error: cyclic constraints (a dependent dof depends on '
                  'itself, e.g. two couplings/ties referring to each other)')
 
-    slaveSet = set(slaveDofs)
+    T = T.tocsc()
+    T.eliminate_zeros()
     indepDofs = [ii for ii in range(nall) if ii not in slaveSet]
     freeIndepDofs = [ii for ii in indepDofs if ii not in drltSet]
 
@@ -526,11 +539,13 @@ def tie_transformation(constraints, ndf, nnp, drltDofs, nall=None,
     tie.indepDofs = indepDofs
     tie.indepPos = {dof: ii for ii, dof in enumerate(indepDofs)}
     tie.freeIndepDofs = freeIndepDofs
-    tie.T = T[:, indepDofs]              # [nall x nindep]
-    tie.TF = T[:, freeIndepDofs]         # [nall x nfree]: free increments
-    tie.Ts = T[np.ix_(slaveDofs, indepDofs)]
+    # (sparse matrices, scipy.sparse CSR)
+    tie.T = T[:, indepDofs].tocsr()      # [nall x nindep]
+    tie.TF = T[:, freeIndepDofs].tocsr() # [nall x nfree]: free increments
+    tie.Ts = T[:, indepDofs].tocsr()[slaveDofs, :]
     # dofs participating in a constraint (slaves and their masters)
-    masterCols = np.nonzero(np.any(np.abs(tie.Ts) > coeff_tol, axis=0))[0]
+    masterCols = np.nonzero(
+        abs(tie.Ts).max(axis=0).toarray().ravel() > coeff_tol)[0]
     tie.tieDofs = sorted(slaveSet | {indepDofs[jj] for jj in masterCols})
     tie.dof_name = None                  # optional: function for messages
 

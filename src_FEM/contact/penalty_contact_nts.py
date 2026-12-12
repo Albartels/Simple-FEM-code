@@ -40,6 +40,8 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.contact.friction import nts_friction, OPEN, SLIP
 
 
@@ -118,7 +120,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
             (fc,Kc,xi,g)=nts_element(xs,x(n1),x(n2),eps)
             cdofs=dofs(ns)+dofs(n1)+dofs(n2)
             fcont[cdofs]+=fc
-            K[np.ix_(cdofs,cdofs)]+=Kc
+            add_to_matrix(K,cdofs,Kc)
 
             if mu>0.0:
                 xi0=anchor(contact,ii,jj,ns,n1,n2,x,x_n)
@@ -128,7 +130,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
                     0.0 if s_prev is None else s_prev)
                 contact.slipdir[ii]=np.sign(t) if state==SLIP else None
                 fcont[cdofs]+=ff
-                K[np.ix_(cdofs,cdofs)]+=Kf
+                add_to_matrix(K,cdofs,Kf)
                 contact.state[ii]=state
                 contact.tforce[ii]=t
                 contact.hist_trial[ii]=(jj,xi0_new)

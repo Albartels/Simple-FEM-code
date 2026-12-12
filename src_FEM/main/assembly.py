@@ -4,10 +4,15 @@
 # Assembly of all element rhs (finte,fvole,fdyne) and stiffnesses (Ke).
 # New element routines should be added here using a new Element_type
 #
+# K: dense numpy matrix [nall x nall] or SparseAssembler (sparse_matrix.py),
+# in the latter case all element matrices are collected and added at once.
+#
 # coded by abartels
 ###############################################################################
 
 import numpy as np
+
+from src_FEM.main.sparse_matrix import SparseAssembler
 
 # self defined elements
 from src_FEM.element.element_linear_elastic import  *
@@ -21,6 +26,12 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
     fvole=np.zeros(ndf*nen)
     fdyne=np.zeros(ndf*nen)
     Ke=np.zeros((ndf*nen,ndf*nen))
+
+    # sparse: global dofs and element matrices of all elements
+    sparse=isinstance(K,SparseAssembler)
+    if sparse:
+        gdofs=np.zeros((nel,ndf*nen),dtype=np.int64)
+        Kes=np.zeros((nel,ndf*nen,ndf*nen))
     
     # loop over all elements
     for e in range(nel):
@@ -59,6 +70,13 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
         fdyn[gdof]+=fdyne
         
         # assembly of element stiffness Ke into global stiffness K
-        K[np.ix_(gdof,gdof)]+=Ke
-    
+        if sparse:
+            gdofs[e]=gdof
+            Kes[e]=Ke
+        else:
+            K[np.ix_(gdof,gdof)]+=Ke
+
+    if sparse:
+        K.add_blocks(gdofs,Kes)
+
     return 0

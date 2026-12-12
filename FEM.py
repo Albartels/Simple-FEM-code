@@ -5,7 +5,7 @@
 # (optional: penalty contact with rigid body or between deformable bodies,
 #  tie constraints and couplings = master-slave coupling of nodes)
 # The code is written using free accessible python libaries
-# (numpy,time,sys,vtk), where vtk is not default installed usually.
+# (numpy,scipy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
 #
 # The boundary value problem is defined in an input file in (a subset of)
@@ -52,6 +52,7 @@ from src_FEM.main.read_inp import read_inp
 from src_FEM.main.get_input import input_data, input_contact
 from src_FEM.main.help_functions import scale_factor
 from src_FEM.main.assembly import assembly
+from src_FEM.main.sparse_matrix import SparseAssembler
 from src_FEM.main.solve import solve
 from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal, output_contact, \
@@ -162,7 +163,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             fint=np.zeros(nall)
             fvol=np.zeros(nall)
             fdyn=np.zeros(nall)
-            K=np.zeros((nall,nall))
+            # (sparse: element and contact matrices are collected as
+            #  triplets and converted to a CSR matrix, see sparse_matrix.py)
+            K=SparseAssembler(nall)
             assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                      fvol,fdyn,fint,K)
 
@@ -182,6 +185,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                     # friction: the states of the predictor (iteration 0,
                     # old contact pressure) do not count as confirmed slip
                     contact.slipdir=[None]*len(contact.slave_nodes)
+            K=K.tocsr()
             e_assembly_time=time.time()
 
             # residual and solution of the linearized system

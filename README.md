@@ -7,7 +7,7 @@ The purpose of this Finite Element program is a have a simple Python-based envir
 Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D (see below). 
 
 ### Running the code
-The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
+The following Finite Element code is written in Python. For execution of the program the standard modules numpy and scipy (sparse matrices, sparse direct solver) and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
 
 ```
 python FEM.py examples/truss_1d.inp
