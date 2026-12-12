@@ -1,0 +1,221 @@
+%==============================================================================
+\section{Positions in the Code}\label{sec:code}
+
+\subsection{Directory structure}
+
+\begin{longtable}{>{\raggedright}p{0.45\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}}
+\toprule
+File & Content\\
+\midrule\endhead
+\pos{FEM.py} & main program: increments, Newton iteration, output\\
+\pos{src_FEM/main/read_inp.py} & reading the Abaqus-like \code{.inp} format\\
+\pos{src_FEM/main/get_input.py} & setup of the element, material, solver and contact structures\\
+\pos{src_FEM/main/structs.py} & empty container classes (\code{element}, \code{mat\_param}, \code{solve\_param}, \code{contact\_param})\\
+\pos{src_FEM/main/assembly.py} & element loop and assembly\\
+\pos{src_FEM/main/solve.py} & solution of the (reduced) linear system\\
+\pos{src_FEM/main/tie_constraint.py} & tie (NTS, mortar) and elimination of all constraints\\
+\pos{src_FEM/main/coupling_constraint.py} & couplings RBE2/RBE3, rotational dofs\\
+\pos{src_FEM/main/help_functions.py} & load curve $\lambda(t)$\\
+\pos{src_FEM/element/ansatz_function.py} & Gauss points and shape functions\\
+\pos{src_FEM/element/element_linear_elastic.py} & continuum element 2D/3D\\
+\pos{src_FEM/element/element_linear_elastic_1d.py} & truss element 1D\\
+\pos{src_FEM/element/hook_material.py} & Hooke material\\
+\pos{src_FEM/contact/penalty_contact_rigid.py} & contact with rigid plane / circle\\
+\pos{src_FEM/contact/penalty_contact_nts.py} & node-to-segment contact (2D)\\
+\pos{src_FEM/contact/friction.py} & Coulomb friction, stabilization, commit\\
+\pos{src_FEM/main/output_vtk.py}, \pos{src_FEM/main/create_unstructuredgrid_vtk.py}, \pos{src_FEM/main/output_terminal.py}, \pos{src_FEM/contact/output_rigid_vtk.py} & output (.vtu, .vtp, terminal)\\
+\pos{examples/}, \pos{tests/} & example input files, pytest tests\\
+\bottomrule
+\end{longtable}
+
+\subsection{Program flow in \texttt{FEM.py}}
+
+\begin{longtable}{>{\raggedright}p{0.55\textwidth}c>{\raggedright\arraybackslash}p{0.25\textwidth}}
+\toprule
+Step & Section & Position\\
+\midrule\endhead
+Reading the input (\code{read\_inp}) & -- & \pos{FEM.py:85}\\
+Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{FEM.py:88}\\
+Tie coefficients (before \code{input\_data}, nodes may be moved) & \ref{sec:elim} & \pos{FEM.py:92}\\
+Coupling coefficients & \ref{sec:elim} & \pos{FEM.py:95}\\
+Element and dof structures (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.py:97}\\
+Transformation matrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:107}\\
+Setting up the contact pairs & \ref{sec:contact} & \pos{FEM.py:112-119}\\
+Displacement vector \code{u} (current / converged) & \ref{sec:newton} & \pos{FEM.py:132}\\
+Load step loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:137-139}\\
+Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:145}, \pos{FEM.py:148}\\
+Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:151}\\
+Newton loop & \ref{sec:newton} & \pos{FEM.py:157}\\
+Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:166}\\
+Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:173-184}\\
+Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:188-190}\\
+Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:194}\\
+Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:199-204}\\
+Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:225-229}\\
+Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:233-239}\\
+Constraint forces & \ref{sec:elim} & \pos{FEM.py:242}\\
+Output & -- & from \pos{FEM.py:259}\\
+\bottomrule
+\end{longtable}
+
+\subsection{Equations $\to$ code}
+
+Paths are given relative to \pos{src_FEM/}.
+
+\subsubsection*{Continuum, material, element}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Equation & Section & Position\\
+\midrule\endhead
+Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:18}\\
+Shape functions $N_A$, $\partial N_A/\partial\xi$ (1D l.\,71, 2D l.\,81, 3D l.\,99) & \ref{sec:iso} & \pos{element/ansatz_function.py:65}\\
+Lamé constants $\mu,\lambda$ & \ref{sec:mat} & \pos{element/hook_material.py:26-28}\\
+$\te\sigma=2\mu\te\varepsilon+\lambda\tr\te\varepsilon\,\ve I$ & \ref{sec:mat} & \pos{element/hook_material.py:33}\\
+$\Cbb_{ijkl}$ & \ref{sec:mat} & \pos{element/hook_material.py:34-35}\\
+$\ve J$, $\det\ve J$, stop for $\det\ve J\le0$ & \ref{sec:iso} & \pos{element/element_linear_elastic.py:54-60}\\
+$\dd V=\det\ve J\,w_q$ & \ref{sec:gauss} & \pos{element/element_linear_elastic.py:63}\\
+$\nabla N_A=\partial N_A/\partial\xi\cdot\ve J^{-1}$ & \ref{sec:iso} & \pos{element/element_linear_elastic.py:70}\\
+$\nabla\ve u^h$, $\te\varepsilon^h$ & \ref{sec:kin}/\ref{sec:iso} & \pos{element/element_linear_elastic.py:73-76}\\
+Material call & \ref{sec:mat} & \pos{element/element_linear_elastic.py:79}\\
+Averaged stress, volume (\code{statVar}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:82-89}\\
+$\ve f^{vol}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:95}\\
+$\ve f^{int}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:96-97}\\
+$K_{e,AiBj}=\int N_{A,k}\Cbb_{ikjl}N_{B,l}\dd V$ (\code{Ke4}, \code{einsum}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:22}, \pos{:102-103}\\
+Truss: $\dd V=A\dd X$ & \ref{sec:elem} & \pos{element/element_linear_elastic_1d.py:59}\\
+Truss: $\varepsilon$, $\sigma=E\varepsilon$ & \ref{sec:mat} & \pos{element/element_linear_elastic_1d.py:72-77}\\
+Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear_elastic_1d.py:94}, \pos{:99-100}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Assembly and solution}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Equation & Section & Position\\
+\midrule\endhead
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:127-131}\\
+Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:52-55}\\
+Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:73-92}\\
+Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:26-53}\\
+Assembly operator $\Assem$ & \ref{sec:assembly} & \pos{main/assembly.py:57-62}\\
+Load curve $\lambda(t)$ & \ref{sec:strong} & \pos{main/help_functions.py:13}\\
+$\ve K_{FF}\Delta\ve u_F=\ve R_F$, update & \ref{sec:newton} & \pos{main/solve.py:43-69}\\
+Check for missing stiffness / singularity & \ref{sec:newton} & \pos{main/solve.py:19}\\
+$\ve T_F^T\ve K\ve T_F\Delta\ve u_F=\ve T_F^T\ve R$ & \ref{sec:elim} & \pos{main/solve.py:72-93}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Contact and friction}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Equation & Section & Position\\
+\midrule\endhead
+Contact parameters, checks, friction history (\code{input\_contact}) & \ref{sec:contact} & \pos{main/get_input.py:134}\\
+Rigid plane: $g_N$, $\ve n$ & \ref{sec:contact} & \pos{contact/penalty_contact_rigid.py:52-55}\\
+Rigid circle: $g_N$, $\ve n$, $\partial\ve n/\partial\ve x$, half circle & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:57-70}\\
+$\ve f_A=-\epsilon_N g_N\ve n$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:105}\\
+$\ve K_{AA}$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:107-110}\\
+Rigid friction: anchor point, call, history & \ref{sec:fric} & \pos{contact/penalty_contact_rigid.py:112-130}\\
+NTS kinematics $l,\ve a,\ve n,\xi,g_N$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:46}\\
+Vectors $\ve N,\ve T,\ve N_0$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:61-63}\\
+$\ve f^c$, $\ve K^c$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:65-67}\\
+Contact search (brute force, smallest $|g_N|$) & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:100-108}\\
+Adding to $\ve f^{cont}$, $\ve K$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:115-121}\\
+NTS friction: call, history & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:123-136}\\
+Anchor point $\xi_0$ (new contact, segment change) & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:145}\\
+Control parameters \code{ALPHA\_MIN}, \code{TANGENT} & \ref{sec:stab} & \pos{contact/friction.py:68-74}\\
+NTS: $p$, $g_T$, $\ve T_0$, $\partial\ve T_0/\partial\ve u_c$ & \ref{sec:fric} & \pos{contact/friction.py:87-99}\\
+NTS: return mapping and tangents & \ref{sec:fric} & \pos{contact/friction.py:101-115}\\
+NTS: new anchor point, step length data & \ref{sec:fric}/\ref{sec:stab} & \pos{contact/friction.py:117-125}\\
+Rigid: $\ve P$, $\ve g_T$, $\ve G$ & \ref{sec:fric} & \pos{contact/friction.py:135-142}\\
+Rigid: return mapping and tangents & \ref{sec:fric} & \pos{contact/friction.py:144-160}\\
+Commit of the anchor points (\code{friction\_commit}) & \ref{sec:coulomb} & \pos{contact/friction.py:170}\\
+Step length $\alpha$ & \ref{sec:stab} & \pos{contact/friction.py:180-187}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Constraints}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Equation & Section & Position\\
+\midrule\endhead
+Shape functions line / quadrilateral of the master facets & \ref{sec:elim} & \pos{main/tie_constraint.py:66}, \pos{:71}\\
+Projection onto line / quadrilateral (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:88}, \pos{:99}\\
+Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:129-140}\\
+Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:149}\\
+node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:182}\\
+Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:212}\\
+Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:238}\\
+Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,327) & \ref{sec:elim} & \pos{main/tie_constraint.py:282-334}\\
+Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:340}\\
+Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:458-504}\\
+Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:510-517}\\
+$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:523-535}\\
+Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:543}\\
+$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:553}\\
+Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:563}\\
+Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:78}\\
+Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:88}\\
+Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:127}, \pos{:145}\\
+RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:248}\\
+RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:271-296}\\
+RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupling_constraint.py:304-325}\\
+\bottomrule
+\end{longtable}
+
+\subsection{Main data structures}
+
+\begin{itemize}
+\item \code{elements[e]} (\pos{get_input.py}): \code{mat} (material:
+  \code{Element\_type}, \code{Parameter} $=[E,\nu]$ or $[E,A]$), \code{cn}
+  (nodes), \code{edof} (\code{[ndf][nen]} global dofs), \code{Xe}
+  (\code{[ndm][nen]} coordinates), \code{statVar}, \code{statVar0} (current /
+  converged state variables; 2D/3D: 9 stress components + volume).
+\item \code{u} (\pos{FEM.py}): \code{[nall,2]}, column 0 current iteration,
+  column 1 last converged increment (used e.g.\ for the friction anchor points
+  of new contacts).
+\item \code{contact} (\pos{get_input.py:134}): \code{penalty},
+  \code{slave\_nodes}, \code{type} (\code{plane}, \code{circle}, \code{nts}),
+  geometry (\code{X\_R}, \code{normal}, \code{radius}, \code{half}, \code{u\_R},
+  \code{master\_segments}), friction (\code{mu}, \code{eps\_T}, \code{hist},
+  \code{hist\_trial}, \code{slipdir}, \code{lambda\_n}) and output (\code{gap},
+  \code{nactive}, \code{state}, \code{tforce}, \code{fcont}).
+\item \code{tie} (\pos{tie_constraint.py:523}): \code{T}, \code{TF}, \code{Ts},
+  \code{slaveDofs}, \code{indepDofs}, \code{freeIndepDofs}, \code{tieDofs}.
+\end{itemize}
+
+\subsection{Adding a new element / material}
+
+\begin{enumerate}
+\item Create a new element routine with the same signature as
+  \code{element\_linear\_elastic},
+  \path{(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0)};
+  it returns \code{(fvole, fdyne, finte, Ke)} with the sign convention
+  $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
+  $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
+\item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:37-53}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:127}.
+\item For inelastic material, store the history variables in \code{statVar}
+  and read them from \code{statVar0}; the commit after convergence is already
+  done in \pos{FEM.py:228-229}.
+\end{enumerate}
+
+\subsection{Notes and limitations}
+
+\begin{itemize}
+\item Small strain theory, Hooke material only, one element type and one step
+  per model; statics (\code{fdyn}$\,=0$).
+\item Contact: penalty method (penetration $\sim p_N/\epsilon_N$),
+  node-to-segment only in 2D with linear segments, brute force search, no self
+  contact; two-sided contact may lock (warning).
+\item Dense matrices: memory and computing time grow with $n^2$ and $n^3$.
+\item The body force \code{*DLOAD} is not scaled with the load curve.
+\item In \code{shape\_function} and the element routines, the shape function
+  index is computed as \code{aa + nqp*q}. This is correct as long as
+  \code{nqp == nen} or \code{nqp == 1} (all existing element types); for other
+  combinations (e.g.\ 9 Gauss points with 4 nodes) the index would have to be
+  \code{aa + nen*q}.
+\end{itemize}

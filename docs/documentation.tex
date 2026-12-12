@@ -1,0 +1,94 @@
+%==============================================================================
+% Simple-FEM-code: theory and code documentation
+%
+% Main file: preamble, macros, title. The chapters are in sections/*.tex.
+% Build (two runs for table of contents and references):
+%   cd docs && pdflatex documentation.tex && pdflatex documentation.tex
+% or:
+%   cd docs && latexmk -pdf documentation.tex
+%
+% Open items can be marked with \todo{...} (printed in red in the PDF).
+%==============================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\emergencystretch=2em
+\renewcommand{\arraystretch}{1.25}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,frame=single,
+  framerule=0.3pt,backgroundcolor=\color{gray!6},xleftmargin=4pt,
+  xrightmargin=4pt}
+
+% code identifiers and file positions (line breaks allowed in \pos)
+\newcommand{\code}[1]{\texttt{#1}}
+\urlstyle{tt}
+\newcommand{\pos}[1]{\path{#1}}
+
+% open items
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{TODO:} #1}}
+
+% vectors / tensors
+\newcommand{\ve}[1]{\mathbf{#1}}
+\newcommand{\te}[1]{\bm{#1}}
+\newcommand{\Cbb}{\mathbb{C}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\sym}{\operatorname{sym}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\mac}[1]{\langle #1\rangle}
+\newcommand{\Assem}{\mathop{\mathsf{A}}}
+
+\title{\textbf{Simple-FEM-code}\\[4pt]\large Theory and Code Documentation:\\
+Continuum Mechanics with Contact, FE Discretization and Implementation}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2em}
+
+\begin{abstract}
+This document describes the mechanical governing equations of the program
+\emph{Simple-FEM-code}, their finite element discretization and the places in
+the code where the individual equations are implemented.
+Part~\ref{sec:cont} covers continuum mechanics with contact, friction and
+linear constraints, Part~\ref{sec:fe} the discretization, assembly and
+solution, and Part~\ref{sec:code} maps the equations to the files and lines
+of the source code. Line numbers refer to the state of the repository at the
+time this document was written.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\input{sections/00_notation}
+\input{sections/01_continuum}
+\input{sections/02_fe}
+\input{sections/03_code}
+
+%==============================================================================
+\begin{thebibliography}{9}
+\bibitem{wriggers} P.~Wriggers: \emph{Computational Contact Mechanics}. Springer, 2006.
+\bibitem{hughes} T.\,J.\,R.~Hughes: \emph{The Finite Element Method}. Dover, 2000.
+\bibitem{simo} J.\,C.~Simo, T.\,J.\,R.~Hughes: \emph{Computational Inelasticity}. Springer, 1998 (return mapping).
+\bibitem{wohlmuth} B.\,I.~Wohlmuth: \emph{Discretization Methods and Iterative Solvers Based on Domain Decomposition}. Springer, 2001 (mortar methods).
+\end{thebibliography}
+
+\end{document}
