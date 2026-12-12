@@ -103,9 +103,10 @@ Für das bilineare Viereck ist $\mathbf x_{m,11}=\mathbf x_{m,22}=\mathbf 0$, nu
 $h_{12}=h_{21}=\tfrac14(\mathbf x_1-\mathbf x_2+\mathbf x_3-\mathbf x_4)\cdot\mathbf n$ ist
 ungleich null (verwundene Facette). Bei ebenen Facetten ist $h_{\alpha\beta}=0$.
 
-Die Knotenreihenfolge der C3D8-Flächen (`S1`..`S6`) ist so definiert, dass $\mathbf n$ aus
-dem Körper heraus zeigt. Im 2D-Code musste der Master gegen den Uhrzeigersinn orientiert
-sein; in 3D liefert die Face-Definition die Orientierung automatisch.
+Mit der Knotenreihenfolge der C3D8-Flächen (`S1`..`S6`) in `read_inp.py` zeigt
+$\mathbf a_1\times\mathbf a_2$ in den Körper hinein. Beim Einlesen wird die Reihenfolge
+daher pro Facette geprüft (Normale gegen Vektor Elementmittelpunkt → Facettenmittelpunkt)
+und bei Bedarf umgedreht, so dass $\mathbf n$ immer aus dem Master-Körper heraus zeigt.
 
 ### 3.2 Closest-Point-Projektion
 
@@ -482,14 +483,24 @@ Geplante Tests (analog zu `tests/`):
 
 ## 10. Umsetzungsplan für den Simple-FEM-code
 
-Stufe 1: NTS 3D, reibungsfrei (Penalty)
-- `src_FEM/contact/penalty_contact_nts3d.py`: `nts3d_kinematics` (Projektion,
-  $\mathbf a_\alpha$, $m$, $h$, $\mathbf n$, $g_N$), `nts3d_element` (15×15 nach 5.4),
-  `contact_nts3d` (Suche, Assemblierung) mit derselben Schnittstelle wie `contact_nts`.
+Stufe 1: NTS 3D, reibungsfrei (Penalty) — **umgesetzt**
+- `src_FEM/contact/penalty_contact_nts3d.py`: `project_on_face`, `nts3d_kinematics`
+  (Projektion, $\mathbf a_\alpha$, $m$, $h$, $\mathbf n$, $g_N$), `nts3d_element`
+  (15×15 nach 5.4), `contact_nts3d` (Suche mit Bounding-Box-Filter, Assemblierung);
+  `contact_nts` verzweigt für `ndm=3` dorthin.
 - Master: `*SURFACE, TYPE=ELEMENT` mit C3D8-Flächen `S1`..`S6`; Slave: Knotenflächen oder
-  Element-Surfaces (Knoten daraus).
-- Tests: Tangente gegen FD, Patch-Test (Fehlermaß dokumentieren), Beispiel
-  `examples/contact_nts_3d.inp`.
+  Element-Surfaces (Knoten daraus, gilt auch in 2D).
+- Rand der Master-Fläche: Slave-Knoten genau über der Außenkante verlieren sonst durch
+  Rundung die Projektion, der Slave-Körper wird unterbestimmt. Daher werden Facetten mit
+  Projektion im Inneren bevorzugt, und nur wenn keine existiert, wird eine um 2 % (in
+  $\xi$) erweiterte Facette akzeptiert.
+- Ein Spalt von exakt 0 ist nicht aktiv: bei Lastvorgabe braucht der Slave-Körper im
+  ersten Schritt eine Lagerung (kleine Anfangsüberlappung oder Verschiebungsvorgabe).
+- Reibung in 3D ergibt eine Fehlermeldung (Stufe 3).
+- Tests (`tests/test_contact_nts3d.py`): Projektion, Kraft = Gradient des Potentials,
+  Tangente gegen FD (verwundene Facette), 2D-Grenzfall = `nts_element`, homogene Lösung
+  bei konformen Netzen, Gleichgewicht und quadratische Konvergenz bei nicht-konformen
+  Netzen, Face-Orientierung, Beispiel `examples/contact_nts_3d.inp`.
 
 Stufe 2: Mortar-Kontakt 3D (Penalty, reibungsfrei) = eigentliches Surface-to-Surface
 - `src_FEM/contact/penalty_contact_mortar3d.py`; Wiederverwendung von `clip_polygon`,

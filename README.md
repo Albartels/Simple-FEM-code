@@ -4,7 +4,7 @@
 The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
 
 ### Restrictions of the Finite Element Code
-Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D (see below). 
+Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface contact between deformable bodies in 3D (see below). 
 
 ### Running the code
 The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
@@ -92,6 +92,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
 | `contact_nts_2d.inp` | elastic block pressed onto an elastic foundation, node-to-segment contact with non-matching meshes |
+| `contact_nts_3d.inp` | 3D: elastic block pressed onto an elastic foundation, node-to-surface contact with non-matching hexahedral meshes |
 | `tie_2d.inp` | line tie (2D): two non-matching meshes coupled by a tie constraint, patch test |
 | `tie_3d.inp` | surface tie (3D): two non-matching hexahedral meshes coupled by a tie constraint, patch test |
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
@@ -110,7 +111,7 @@ Input (several contact pairs are possible):
 | Keyword | Data lines |
 |---|---|
 | `*SURFACE, NAME=name, TYPE=NODE` | nodes / node sets (slave surface) |
-| `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face `S1`..`S4` (master surface of a deformable body, CPE4: `S1`=n1-n2, `S2`=n2-n3, `S3`=n3-n4, `S4`=n4-n1) |
+| `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face (master surface of a deformable body, or slave surface: its nodes are the slave nodes; CPE4: `S1`..`S4`, C3D8: `S1`..`S6`, see tie constraints) |
 | `*RIGID SURFACE, NAME=name, TYPE=PLANE` | point x, y [, z] / outward normal nx, ny [, nz] (not an Abaqus keyword) |
 | `*RIGID SURFACE, NAME=name, TYPE=CIRCLE` | center x, y [, z] / radius / optional: direction of the half circle (not an Abaqus keyword) |
 | `*CONTACT PAIR, PENALTY=eps [, INTERACTION=name]` | slave surface, master surface (without `INTERACTION`: frictionless) |
@@ -118,13 +119,18 @@ Input (several contact pairs are possible):
 | `*FRICTION [, PENALTY=eps_T]` | friction coefficient mu (Coulomb); `PENALTY`: tangential penalty parameter (not an Abaqus parameter, default: penalty of the contact pair) |
 | `*BOUNDARY` (in the step) | rigid surface, first dof [, last dof [, value]]: translation of the rigid surface |
 
-Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks, each with its own penalty). Every pair adds its contact forces and stiffness; the forces of each pair are written separately to the terminal (`F_contact` in the .vtu file is the sum of all pairs). With several pairs the rigid surfaces are written to `<name>rigid_<surface>_<step>.vtp`. A node may be slave in several pairs (e.g. a body lying on two other bodies, `examples/tie_contact_coupling_2pairs_2d.inp`). Not possible (error message): the same pair twice, a slave surface which is not of `TYPE=NODE`, nodes which are slave and master of the same pair (self contact). Two-sided contact (each body is slave and master in one of two pairs) gives a warning: the contact is enforced twice and the node-to-segment contact can lock.
+Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks, each with its own penalty). Every pair adds its contact forces and stiffness; the forces of each pair are written separately to the terminal (`F_contact` in the .vtu file is the sum of all pairs). With several pairs the rigid surfaces are written to `<name>rigid_<surface>_<step>.vtp`. A node may be slave in several pairs (e.g. a body lying on two other bodies, `examples/tie_contact_coupling_2pairs_2d.inp`). Not possible (error message): the same pair twice, an undefined slave surface, nodes which are slave and master of the same pair (self contact). Two-sided contact (each body is slave and master in one of two pairs) gives a warning: the contact is enforced twice and the node-to-segment contact can lock.
 
 #### Contact with a rigid body
 `src_FEM/contact/penalty_contact_rigid.py`: the rigid body is a plane (1D: point, 2D: line, 3D: plane) with gap `g = (x - X_R) . n`, or a circle (2D) / sphere (3D) with gap `g = |x - c| - R`, optionally restricted to a half circle. The rigid body is translated by the values of `*BOUNDARY`, scaled by the load curve. Its current position is written to `<name>rigid_<step>.vtp`, which can be loaded together with the .vtu files in Paraview.
 
 #### Node-to-segment contact between deformable bodies (2D)
 `src_FEM/contact/penalty_contact_nts.py`: slave nodes are projected onto linear master segments (element faces of the master surface); for `0 <= xi <= 1` and `g < 0` the contact force acts on the slave node and the two master nodes, together with the consistent tangent (including the terms from the rotation of the master segment). A global (brute force) search is used, which is sufficient for small examples.
+
+#### Node-to-surface contact between deformable bodies (3D)
+`src_FEM/contact/penalty_contact_nts3d.py` (theory: `docs/contact_3d_surface_to_surface.md`): the master surface consists of bilinear element faces (C3D8, `S1`..`S6`; the node order is adjusted such that the normal points out of the master body). Every slave node is projected onto the master faces (closest point projection, local Newton iteration); the face with a projection inside and the smallest `|g|` is taken. For `g < 0` the contact force `-eps*g*N` acts on the slave node and the four master nodes, together with the consistent tangent (15x15, including the rotation of the master normal, the movement of the projection point and the warping of the face). Slave nodes on the boundary of the master surface keep the contact within a small extension of the master faces (2% in the face coordinates). Frictionless only (`*FRICTION` with `mu > 0` gives an error message). As in 2D, the node-to-surface contact does not pass the contact patch test for non-matching meshes; the penalty `eps` is a nodal penalty (force/length).
+
+With load control the slave body has to be supported in the first iteration: a gap of exactly zero is not in contact, use a small initial overlap or a prescribed displacement.
 
 #### Coulomb friction
 `src_FEM/contact/friction.py`, for the rigid plane/circle (2D, 3D) and the node-to-segment contact (2D). Penalty regularized Coulomb law, analogous to elasto-plasticity: every slave node in contact has an anchor (stick) point on the master surface (NTS: convective coordinate on the master segment, rigid body: point fixed to the rigid body). With the tangential gap `g_T` to the anchor point the trial force is `t_tr = eps_T g_T`; for `|t_tr| <= mu p` (`p = -eps g_N`) the node sticks, otherwise it slips with `t = mu p t_tr/|t_tr|` (return mapping) and the anchor point is moved. The anchor points are history variables: they are updated only after convergence of an increment (friction is path dependent, the result depends on the load increments).
@@ -175,5 +181,5 @@ The surface can be an element surface (weights include the tributary area of the
 The displacements, rotations and forces/moments (load + reaction) of the reference nodes are written to the terminal, the rotations also to the .vtu output (`Rotation`).
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction).
+`python -m pytest tests` (tie constraints, couplings, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface contact).
 

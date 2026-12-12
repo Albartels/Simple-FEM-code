@@ -22,6 +22,7 @@
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
+#   python FEM.py examples/contact_nts_3d.inp        # node-to-surface 3d
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)

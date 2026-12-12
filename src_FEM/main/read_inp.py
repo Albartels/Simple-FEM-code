@@ -56,6 +56,9 @@
 #
 # Contact (penalty, simplified, see contactparameter below):
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
+#   (slave surface: node surface or element surface, master surface of a
+#    deformable body: element surface; 2d: node-to-segment, 3d:
+#    node-to-surface contact on bilinear faces, frictionless)
 #   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
 #                                       (element faces, CPE4: S1=n1-n2,
 #                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
@@ -86,6 +89,8 @@
 #     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
+#                   (master segments: 2 nodes in 2d, 4 nodes in 3d with
+#                    outward normal (x3-x1)x(x4-x2))
 #   (empty list if no contact pair is defined)
 #
 # Tie constraints (master-slave coupling, see tie_constraint.py):
@@ -949,6 +954,10 @@ def read_contact(filename,model,node_id,ndm):
             b.error('friction is only possible in 2d and 3d',l)
         cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
                              master,b,l)
+        if friction is not None and friction['mu']>0.0 and ndm==3 and \
+           cp[2]=='nts':
+            b.error('friction is not implemented for the 3d node-to-surface '
+                    'contact (only frictionless)',l)
         contacts.append([slave,master,cp,friction])
 
     # a node which is slave in several pairs is allowed (e.g. a corner),
@@ -979,10 +988,15 @@ def read_contact(filename,model,node_id,ndm):
 
 
 def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
-    if slave not in model.node_surfaces:
-        b.error('slave surface %s has to be a surface with TYPE=NODE'
-                %slave,l)
-    slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
+    # slave: node surface, or element surface (its nodes are the slave nodes)
+    if slave in model.node_surfaces:
+        slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
+    elif slave in model.element_surfaces:
+        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l)
+                            for n in f})
+    else:
+        b.error('slave surface %s not defined (surface with TYPE=NODE or '
+                'TYPE=ELEMENT)' %slave,l)
 
     if master in model.rigid_surfaces:
         rs=model.rigid_surfaces[master]
@@ -1008,11 +1022,17 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
             if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
                 bs.error('face %s of element type %s not supported'
                          %(face,etype),ls)
-            if len(ELEMENT_FACES[etype][face])!=2:
-                bs.error('node-to-segment contact only for 2d element faces',
-                         ls)
-            (i1,i2)=ELEMENT_FACES[etype][face]
-            segments.append([node_id[cn[i1]],node_id[cn[i2]]])
+            loc=ELEMENT_FACES[etype][face]
+            seg=[node_id[cn[i]] for i in loc]
+            if len(loc)==4:
+                # 3d face: node order such that the normal (x3-x1)x(x4-x2)
+                # points out of the element (master body)
+                Xe=np.array([model.nodes[n][:3] for n in cn],dtype=float)
+                Xf=Xe[list(loc)]
+                nf=np.cross(Xf[2]-Xf[0],Xf[3]-Xf[1])
+                if np.dot(nf,Xf.mean(axis=0)-Xe.mean(axis=0))<0.0:
+                    seg=[seg[0],seg[3],seg[2],seg[1]]
+            segments.append(seg)
         return [penalty,slave_nodes,'nts',segments]
 
     b.error('master surface %s not defined' %master,l)

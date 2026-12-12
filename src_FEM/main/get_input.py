@@ -161,11 +161,15 @@ def input_contact(ndm,nnp,contactparameter,friction=None):
         if contact.radius<=0.0:
             sys.exit('Error: radius of rigid circle has to be positive')
     elif contact.type=='nts':
-        if ndm!=2:
-            sys.exit('Error: node-to-segment contact only implemented in 2d')
+        if ndm not in [2,3]:
+            sys.exit('Error: node-to-segment contact only implemented in 2d '
+                     'and 3d')
         contact.master_segments=[[int(nn) for nn in seg]
                                  for seg in contactparameter[3]]
         for seg in contact.master_segments:
+            if len(seg)!=(2 if ndm==2 else 4):
+                sys.exit('Error: master segments need %i nodes in %id'
+                         %(2 if ndm==2 else 4,ndm))
             for nn in seg:
                 if nn<1 or nn>nnp:
                     sys.exit('Error: master node %i does not exist' %nn)
