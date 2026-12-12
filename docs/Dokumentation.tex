@@ -1,0 +1,917 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[ngerman]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\emergencystretch=2em
+\renewcommand{\arraystretch}{1.25}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,frame=single,
+  framerule=0.3pt,backgroundcolor=\color{gray!6},xleftmargin=4pt,
+  xrightmargin=4pt}
+
+% Code-Bezeichner und Pfade (umbrechbar)
+\newcommand{\code}[1]{\texttt{#1}}
+\urlstyle{tt}
+\newcommand{\pos}[1]{\path{#1}}
+
+% Vektoren / Tensoren
+\newcommand{\ve}[1]{\mathbf{#1}}
+\newcommand{\te}[1]{\bm{#1}}
+\newcommand{\Cbb}{\mathbb{C}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\sym}{\operatorname{sym}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\mac}[1]{\langle #1\rangle}
+\newcommand{\Assem}{\mathop{\mathsf{A}}}
+
+\title{\textbf{Simple-FEM-code}\\[4pt]\large Theorie- und Code-Dokumentation:\\
+Kontinuumsmechanik mit Kontakt, FE-Diskretisierung und Umsetzung im Code}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2em}
+
+\begin{abstract}
+Diese Dokumentation beschreibt die mechanischen Grundgleichungen des
+Programms \emph{Simple-FEM-code}, ihre Finite-Elemente-Diskretisierung und die
+Stellen im Code, an denen die einzelnen Gleichungen umgesetzt sind.
+Teil~\ref{sec:kont} behandelt die Kontinuumsmechanik mit Kontakt, Reibung und
+linearen Zwangsbedingungen, Teil~\ref{sec:fe} die Diskretisierung,
+Assemblierung und Lösung, Teil~\ref{sec:code} ordnet die Gleichungen den
+Dateien und Zeilen des Quellcodes zu. Zeilenangaben beziehen sich auf den
+Stand des Repositorys bei Erstellung dieses Dokuments.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section*{Notation}
+\addcontentsline{toc}{section}{Notation}
+
+\begin{longtable}{>{\raggedright}p{0.30\textwidth}>{\raggedright}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}}
+\toprule
+Symbol & Bedeutung & Name im Code\\
+\midrule\endhead
+$\ve X$,\; $\ve x=\ve X+\ve u$ & Referenz- bzw.\ Momentankoordinate & \code{X1}, \code{Xe}, \code{x}\\
+$\ve u$ & Verschiebung & \code{u[:,0]} aktuell, \code{u[:,1]} konvergiert\\
+$\te\varepsilon$, $\te\sigma$ & Verzerrungs-, Spannungstensor & \code{eps}, \code{sig}\\
+$\Cbb$ & Elastizitätstensor 4.~Stufe & \code{EE}\\
+$\lambda$, $\mu$ & Lamé-Konstanten & \code{lambda1}, \code{mu1}\\
+$N_A$, $\nabla N_A$ & Ansatzfunktion von Knoten $A$, Gradient & \code{shp}, \code{G}\\
+$\xi$ & lokale (isoparametrische bzw.\ konvektive) Koordinate & \code{q}, \code{xi}\\
+$\ve J$ & Jacobi-Matrix $\partial\ve X/\partial\te\xi$ & \code{Jac}\\
+$g_N$, $g_T$ & Normal- bzw.\ Tangentialklaffung & \code{g}, \code{gN}, \code{gT}\\
+$\ve n$, $\ve a$ & Normalen- bzw.\ Tangenteneinheitsvektor des Masters & \code{n}, \code{a}\\
+$\epsilon_N$, $\epsilon_T$ & Penalty-Parameter normal / tangential & \code{penalty}, \code{eps\_T}\\
+$\mu_f$ & Coulomb-Reibkoeffizient & \code{contact.mu}\\
+$\ve R$ & Residuum (Ungleichgewichtskraft) & \code{rsd}\\
+$\ve K=-\partial\ve R/\partial\ve u$ & Tangentensteifigkeit & \code{K}\\
+$\ve T$ & Transformation $\ve u=\ve T\ve u_I$ & \code{tie.T}, \code{tie.TF}\\
+\code{ndm}, \code{ndf}, \code{nen}, \code{nqp}, \code{nnp}, \code{nel}, \code{nst}
+ & Raumdimension, Freiheitsgrade/Knoten, Knoten/Element, Gaußpunkte/Element,
+   Knotenzahl, Elementzahl, Zustandsvariablen/Element & \\
+\bottomrule
+\end{longtable}
+
+Indizes: $A,B$ Knoten, $i,j,k,l$ Raumrichtungen; über doppelt auftretende
+Raumindizes wird summiert.
+
+%==============================================================================
+\section{Kontinuumsmechanik mit Kontakt}\label{sec:kont}
+
+\subsection{Kinematik (geometrisch lineare Theorie)}\label{sec:kin}
+
+Der Code arbeitet in der Theorie kleiner Verzerrungen. Der linearisierte
+Verzerrungstensor ist der symmetrische Anteil des Verschiebungsgradienten
+\begin{equation}
+  \te\varepsilon=\sym(\nabla\ve u)=\tfrac12\big(\nabla\ve u+\nabla\ve u^T\big),
+  \qquad \varepsilon_{ij}=\tfrac12\,(u_{i,j}+u_{j,i}).
+\end{equation}
+Spezialfälle:
+\begin{itemize}
+\item \emph{Ebener Verzerrungszustand (2D, CPE4):} $\varepsilon_{i3}=0$.
+  Intern wird stets mit $3\times3$-Tensoren gerechnet (\code{tdm=3}); die
+  Komponenten außerhalb der Ebene bleiben null. Die Spannung
+  $\sigma_{33}=\lambda\tr\te\varepsilon$ entsteht automatisch und wird ausgegeben.
+\item \emph{Stab (1D, T1D2):} $\varepsilon=\dd u/\dd X$.
+\end{itemize}
+
+\textbf{Ausnahme Kontakt:} Die Kontaktkinematik (Klaffung, Normale,
+Projektion) wird in der \emph{Momentankonfiguration} $\ve x=\ve X+\ve u$
+ausgewertet. Das Gesamtproblem ist dadurch -- auch bei linear-elastischem
+Material -- nichtlinear (Kontaktstatus, Rotation der Master-Segmente, Reibung)
+und wird mit dem Newton-Verfahren gelöst.
+
+\subsection{Gleichgewicht und Randbedingungen (starke Form)}\label{sec:strong}
+
+Gesucht ist das Verschiebungsfeld $\ve u$ im Gebiet $\Omega$ mit
+\begin{equation}
+  \operatorname{div}\te\sigma+\ve b=\ve 0\ \text{in }\Omega,\qquad
+  \ve u=\bar{\ve u}\ \text{auf }\Gamma_u,\qquad
+  \te\sigma\ve n=\bar{\ve t}\ \text{auf }\Gamma_t,
+\end{equation}
+zuzüglich der Kontaktbedingungen auf der Kontaktfläche $\Gamma_c$
+(Abschnitt~\ref{sec:contact}) und der Zwangsbedingungen
+(Abschnitt~\ref{sec:constr}). Es wird quasi-statisch gerechnet: der
+dynamische Kraftvektor \code{fdyn} ist im Code vorgesehen, aber identisch null.
+
+Die Belastung wird über einen Lastfaktor $\lambda(t)$ gesteuert (stückweise
+lineare Lastkurve, \code{*AMPLITUDE}, außerhalb des Definitionsbereichs konstant):
+\begin{equation}
+  \bar{\ve u}(t)=\lambda(t)\,\hat{\ve u},\qquad
+  \bar{\ve F}(t)=\lambda(t)\,\hat{\ve F},\qquad
+  \ve u_R(t)=\lambda(t)\,\hat{\ve u}_R\quad\text{(starrer Körper)}.
+\end{equation}
+Die Volumenkraft $\ve b$ (\code{*DLOAD}) wird \emph{nicht} mit $\lambda(t)$
+skaliert; sie wirkt in jedem Inkrement voll.
+
+\subsection{Materialgesetz: Hooke (isotrop, linear elastisch)}\label{sec:mat}
+
+Aus der Verzerrungsenergiedichte
+\begin{equation}
+  \psi(\te\varepsilon)=\mu\,\te\varepsilon:\te\varepsilon
+  +\tfrac12\lambda\,(\tr\te\varepsilon)^2
+\end{equation}
+folgen Spannung und Materialtangente
+\begin{align}
+  \te\sigma&=\frac{\partial\psi}{\partial\te\varepsilon}
+  =2\mu\,\te\varepsilon+\lambda\tr(\te\varepsilon)\,\ve I,\\
+  \Cbb_{ijkl}&=\frac{\partial\sigma_{ij}}{\partial\varepsilon_{kl}}
+  =\mu\,(\delta_{ik}\delta_{jl}+\delta_{il}\delta_{jk})+\lambda\,\delta_{ij}\delta_{kl},
+\end{align}
+mit den Lamé-Konstanten aus Elastizitätsmodul $E$ und Querkontraktionszahl $\nu$
+\begin{equation}
+  \mu=\frac{E}{2(1+\nu)},\qquad \lambda=\frac{E\nu}{(1+\nu)(1-2\nu)}.
+\end{equation}
+Für den Stab (T1D2) gilt $\sigma=E\varepsilon$ mit der Querschnittsfläche $A$
+aus \code{*SOLID SECTION}.
+
+\subsection{Kontaktmechanik}\label{sec:contact}
+
+\subsubsection{Normalkontakt: Signorini-Bedingungen und Penalty-Regularisierung}
+
+Für einen Punkt der Slave-Fläche wird die Normalklaffung $g_N$ zur
+Master-Fläche definiert ($g_N<0$: Durchdringung). Mit dem Kontaktdruck $p_N$
+lauten die Kuhn-Tucker-Bedingungen (Signorini)
+\begin{equation}
+  g_N\ge0,\qquad p_N\ge0,\qquad p_N\,g_N=0.
+\end{equation}
+Statt die Ungleichung exakt zu erfüllen, wird eine kleine Durchdringung
+zugelassen und bestraft:
+\begin{equation}
+  \Pi_c=\tfrac12\,\epsilon_N\sum\mac{-g_N}^2,\qquad
+  p_N=\epsilon_N\mac{-g_N},\qquad \mac{x}=\max(x,0).
+\end{equation}
+Für $\epsilon_N\to\infty$ konvergiert die Lösung gegen die Signorini-Lösung;
+die verbleibende Durchdringung ist $|g_N|=p_N/\epsilon_N$.
+
+Implementierte Master-Geometrien:
+
+\begin{center}
+\begin{tabular}{>{\raggedright}p{0.38\textwidth}>{\raggedright}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}}
+\toprule
+Typ & Klaffung $g_N$ & Normale $\ve n$\\
+\midrule
+starre Ebene (1D Punkt, 2D Gerade, 3D Ebene) & $(\ve x-\ve X_R(t))\cdot\ve n$ & konstant, vorgegeben\\
+starrer Kreis / Kugel, Mittelpunkt $\ve c(t)$, Radius $R$ & $\norm{\ve x-\ve c}-R$ & $(\ve x-\ve c)/\norm{\ve x-\ve c}$\\
+deformierbarer Körper (2D, Knoten-zu-Segment) & $(\ve x_s-\ve x_1)\cdot\ve n$ & $\ve n=(a_2,-a_1)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Der starre Körper wird mit $\ve X_R(t)=\ve X_R+\lambda(t)\hat{\ve u}_R$
+translatiert. Beim Kreis kann die Kontaktfläche auf einen Halbkreis
+$(\ve x-\ve c)\cdot\ve d\ge0$ eingeschränkt werden.
+
+\subsubsection{Tangentialkontakt: Coulomb-Reibung}\label{sec:coulomb}
+
+Mit der Tangentialspannung $\ve t_T$ und der Gleitgeschwindigkeit
+$\dot{\ve g}_T^s$ lautet das Coulomb-Gesetz
+\begin{equation}
+  f(\ve t_T,p_N)=\norm{\ve t_T}-\mu_f\,p_N\le0,\qquad
+  \dot{\ve g}_T^s=\dot\gamma\,\frac{\ve t_T}{\norm{\ve t_T}},\qquad
+  \dot\gamma\ge0,\qquad \dot\gamma\,f=0.
+\end{equation}
+
+\textbf{Penalty-Regularisierung (Analogie zur Elastoplastizität).}
+Die Tangentialklaffung wird additiv in einen elastischen (Haft-) und einen
+plastischen (Gleit-)Anteil zerlegt, $\ve g_T=\ve g_T^e+\ve g_T^s$, mit
+$\ve t_T=\epsilon_T\,\ve g_T^e$. Praktisch wird pro Kontaktknoten ein
+\emph{Ankerpunkt} (Haftpunkt) auf der Master-Fläche gespeichert; $\ve g_T$ ist
+der tangentiale Abstand des Slave-Knotens zum Ankerpunkt. Implizites
+Euler-Verfahren (Return-Mapping):
+\begin{equation}
+  \ve t^{tr}=\epsilon_T\,\ve g_T,\quad
+  f^{tr}=\norm{\ve t^{tr}}-\mu_f p_N
+  \quad\Rightarrow\quad
+  \ve t_T=\begin{cases}
+    \ve t^{tr} & f^{tr}\le0\quad\text{(Haften)},\\[3pt]
+    \mu_f\,p_N\,\dfrac{\ve t^{tr}}{\norm{\ve t^{tr}}} & f^{tr}>0\quad\text{(Gleiten)}.
+  \end{cases}
+\end{equation}
+Beim Gleiten wird der Ankerpunkt so nachgezogen, dass
+$\epsilon_T\ve g_T=\ve t_T$ gilt. Der Ankerpunkt ist eine
+\emph{Geschichtsvariable}: er wird nur nach Konvergenz eines Inkrements
+übernommen. Reibung ist pfadabhängig, die Lösung hängt von der
+Lastinkrementierung ab.
+
+\subsection{Schwache Form (Prinzip der virtuellen Verschiebungen)}\label{sec:weak}
+
+Mit der Testfunktion $\delta\ve u$ ($\delta\ve u=\ve 0$ auf $\Gamma_u$):
+\begin{equation}
+  G(\ve u,\delta\ve u)=
+  \underbrace{\int_\Omega\te\sigma:\delta\te\varepsilon\dd V}_{\text{innere Arbeit}}
+  -\underbrace{\int_\Omega\ve b\cdot\delta\ve u\dd V}_{\text{Volumenkraft}}
+  -\underbrace{\sum\bar{\ve F}\cdot\delta\ve u}_{\text{Knotenlasten}}
+  +\underbrace{\sum_{\text{aktiv}}\epsilon_N g_N\,\delta g_N}_{\text{Normalkontakt}}
+  +\underbrace{\sum_{\text{aktiv}}\ve t_T\cdot\delta\ve g_T}_{\text{Reibung}}=0.
+\end{equation}
+Im reibungsfreien Fall ist dies die erste Variation des Gesamtpotentials
+\begin{equation}
+  \Pi(\ve u)=\int_\Omega\psi(\te\varepsilon)\dd V-\int_\Omega\ve b\cdot\ve u\dd V
+  -\sum\bar{\ve F}\cdot\ve u+\Pi_c.
+\end{equation}
+Die Reibung besitzt kein Potential (nicht-konservativ); die Tangente ist beim
+Gleiten daher unsymmetrisch.
+
+Die Linearisierung $\Delta G$ in Richtung $\Delta\ve u$ liefert die
+Tangentensteifigkeit für das Newton-Verfahren (Abschnitt~\ref{sec:newton}).
+Für den Kontakt gilt
+\begin{equation}
+  \Delta(\epsilon_N g_N\,\delta g_N)=\epsilon_N\,\delta g_N\,\Delta g_N
+  +\epsilon_N\,g_N\,\Delta\delta g_N,
+\end{equation}
+wobei der zweite Term die Änderung der Normalen (Kreis, rotierendes
+Master-Segment) enthält.
+
+\subsection{Lineare Zwangsbedingungen: Tie und Kopplungen}\label{sec:constr}
+
+Alle Zwangsbedingungen haben die Form
+\begin{equation}
+  \ve u_s=\ve C\,\ve u_m\qquad(\text{abhängige}=\text{Koeffizienten}\times\text{unabhängige Freiheitsgrade}).
+\end{equation}
+\begin{itemize}
+\item \textbf{Tie} (unabhängig vernetzte Teile fest verbinden, wie \code{*TIE}
+  in Abaqus): Verschiebungskontinuität $\ve u^{(s)}=\ve u^{(m)}$ auf der
+  Verbindungsfläche, entweder punktweise (node-to-surface) oder im integralen
+  Sinn (surface-to-surface, Mortar):
+  \begin{equation}
+    \int_{\Gamma_c}\delta\te\lambda\cdot\big(\ve u^{(s)}-\ve u^{(m)}\big)\dd A=0.
+  \end{equation}
+\item \textbf{Kinematische Kopplung (RBE2):} die Kopplungsknoten folgen der
+  linearisierten Starrkörperbewegung eines Referenzknotens $R$ mit
+  Verschiebung $\ve u_R$ und kleiner Rotation $\te\theta_R$:
+  \begin{equation}
+    \ve u_i=\ve u_R+\te\theta_R\times(\ve X_i-\ve X_R).
+  \end{equation}
+\item \textbf{Verteilende Kopplung (RBE3):} der Referenzknoten bewegt sich mit
+  dem gewichteten Mittel der Kopplungsknoten (Gewichte $w_i$, $\sum w_i=1$,
+  Schwerpunkt $\ve X_c=\sum w_i\ve X_i$, $\ve r_i=\ve X_i-\ve X_c$):
+  \begin{align}
+    \te\theta_R&=\ve J^{-1}\sum_i w_i\,\ve r_i\times\ve u_i,\qquad
+    \ve J=\sum_i w_i\big(\norm{\ve r_i}^2\ve I-\ve r_i\otimes\ve r_i\big),\\
+    \ve u_R&=\sum_i w_i\,\ve u_i+\te\theta_R\times(\ve X_R-\ve X_c).
+  \end{align}
+  $\te\theta_R$ ist die Rotation der Starrkörperbewegung, die die
+  Knotenverschiebungen im gewichteten Kleinste-Quadrate-Sinn am besten
+  approximiert. Kräfte und Momente am Referenzknoten werden statisch
+  äquivalent verteilt ($\ve C^T$), es entsteht keine Zusatzsteifigkeit.
+\end{itemize}
+Die Zwangsbedingungen werden exakt durch Elimination der abhängigen
+Freiheitsgrade erfüllt (keine Lagrange-Multiplikatoren, kein Penalty), siehe
+Abschnitt~\ref{sec:elim}.
+
+%==============================================================================
+\section{FE-Diskretisierung und Assemblierung}\label{sec:fe}
+
+\subsection{Isoparametrisches Konzept und Ansatzfunktionen}\label{sec:iso}
+
+Geometrie und Verschiebungen werden mit denselben Ansatzfunktionen
+interpoliert:
+\begin{equation}
+  \ve X(\te\xi)=\sum_{A=1}^{n_{en}}N_A(\te\xi)\,\ve X_A,\qquad
+  \ve u^h(\te\xi)=\sum_{A=1}^{n_{en}}N_A(\te\xi)\,\ve u_A,\qquad
+  \te\xi\in[-1,1]^{n_{dm}}.
+\end{equation}
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+Elementtyp & \code{ndm} & \code{nen} & Ansatzfunktionen $N_A$ & \code{nqp}\\
+\midrule
+T1D2 (Stab) & 1 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
+CPE4 (ebener Verzerrungszustand) & 2 & 4 & $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ & $4=2\times2$\\
+C3D8 (Hexaeder) & 3 & 8 & $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ & $8=2\times2\times2$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Knotenreihenfolge im Elternelement: gegen den Uhrzeigersinn
+$(-1,-1),(1,-1),(1,1),(-1,1)$, beim Hexaeder zuerst die untere ($\zeta=-1$),
+dann die obere Fläche.
+
+\textbf{Jacobi-Matrix und Gradienten:}
+\begin{equation}
+  J_{ij}=\frac{\partial X_i}{\partial\xi_j}=\sum_A X_{iA}\frac{\partial N_A}{\partial\xi_j},\qquad
+  \frac{\partial N_A}{\partial X_j}=\frac{\partial N_A}{\partial\xi_k}\,(J^{-1})_{kj},\qquad
+  \dd V=\det\ve J\dd\xi.
+\end{equation}
+Für $\det\ve J\le0$ (verzerrtes Element) bricht das Programm ab.
+
+\textbf{Verschiebungsgradient und Verzerrung im Gaußpunkt:}
+\begin{equation}
+  (\nabla\ve u^h)_{ij}=\sum_A u_{iA}\frac{\partial N_A}{\partial X_j},\qquad
+  \te\varepsilon^h=\sym(\nabla\ve u^h).
+\end{equation}
+
+\subsection{Numerische Integration (Gauß-Legendre)}\label{sec:gauss}
+
+\begin{equation}
+  \int_{\Omega_e}f\dd V\approx\sum_{q=1}^{n_{qp}}f(\te\xi_q)\,\det\ve J(\te\xi_q)\,w_q
+\end{equation}
+\begin{itemize}[itemsep=0pt]
+\item 1D: 1 Punkt, $\xi=0$, $w=2$ (exakt für das lineare Element);
+\item 2D: $2\times2$ Punkte $(\pm1/\sqrt3,\pm1/\sqrt3)$, $w=1$ (Vollintegration);
+\item 3D: $2\times2\times2$ Punkte, $w=1$;
+\item 2D mit \code{nqp=1} (Ursprung, $w=4$) ist vorhanden, wird aber von keinem
+  Elementtyp genutzt.
+\end{itemize}
+Für die Mortar-Integration der Ties werden höhere Regeln verwendet
+(3-Punkt-Gauß auf Linien, 7-Punkt-Regel auf Dreiecken, exakt bis Grad~5).
+
+\subsection{Elementvektoren und Elementsteifigkeit}\label{sec:elem}
+
+Einsetzen des Ansatzes in die schwache Form liefert für jedes Element
+(Vorzeichenkonvention des Codes: die innere Kraft wird \emph{negativ}
+gespeichert):
+\begin{align}
+  \ve f^{int}_{e,A}&=-\int_{\Omega_e}\te\sigma\,\nabla N_A\dd V
+  &&\Big(f^{int}_{e,Ai}=-\int_{\Omega_e}\sigma_{ij}N_{A,j}\dd V\Big),\\
+  \ve f^{vol}_{e,A}&=\int_{\Omega_e}N_A\,\ve b\dd V,\\
+  \ve K_{e,AB}&=\int_{\Omega_e}\nabla N_A\cdot\Cbb\cdot\nabla N_B\dd V
+  &&\Big(K_{e,AiBj}=\int_{\Omega_e}N_{A,k}\,\Cbb_{ikjl}\,N_{B,l}\dd V\Big).
+\end{align}
+Für den Stab: $\dd V=A\dd X$,
+$f^{int}_{e,A}=-\int\sigma N_{A,X}A\dd X$,
+$K_{e,AB}=\int N_{A,X}EN_{B,X}A\dd X$.
+
+Zusätzlich speichert das Element in \code{statVar} die volumengemittelte
+Spannung und das Elementvolumen (für die Ausgabe):
+\begin{equation}
+  \bar{\te\sigma}_e=\frac1{V_e}\sum_q\te\sigma(\te\xi_q)\dd V_q,\qquad V_e=\sum_q\dd V_q.
+\end{equation}
+Lokale Freiheitsgradreihenfolge: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, d.\,h.\
+Index \code{aa*ndm+i} für Knoten \code{aa}, Richtung \code{i}.
+
+\subsection{Assemblierung}\label{sec:assembly}
+
+Globaler Freiheitsgrad (0-basiert) von Knoten $A$ (1-basiert) in Richtung $i$:
+\begin{equation}
+  \text{gdof}(A,i)=(A-1)\,n_{df}+(i-1).
+\end{equation}
+Die Inzidenz (\code{elements[e].edof}) bildet lokale auf globale
+Freiheitsgrade ab. Die Assemblierung ist die Summe über alle Elemente
+\begin{equation}
+  \ve f^{int}=\Assem_{e=1}^{n_{el}}\ve f^{int}_e,\qquad
+  \ve f^{vol}=\Assem_{e=1}^{n_{el}}\ve f^{vol}_e,\qquad
+  \ve K=\Assem_{e=1}^{n_{el}}\ve K_e,
+\end{equation}
+im Code \code{fint[gdof] += finte} und \code{K[np.ix\_(gdof,gdof)] += Ke}. Die
+Kontaktelemente werden nach der Elementschleife in dieselben globalen Größen
+\code{fcont} bzw.\ \code{K} einsortiert. Die Matrizen sind dicht (\code{numpy}),
+was für die kleinen Testbeispiele ausreicht.
+
+Rotationsfreiheitsgrade der Referenzknoten von Kopplungen werden \emph{hinten}
+an den globalen Vektor angehängt (Index $\ge n_{df}n_{np}$), da die
+Kontinuumselemente keine Rotationen besitzen.
+
+\subsection{Residuum, Newton-Raphson-Verfahren und Lastinkremente}\label{sec:newton}
+
+Residuum und Tangente:
+\begin{equation}
+  \ve R(\ve u)=\ve f^{int}(\ve u)+\ve f^{vol}+\ve f^{sur}(t)+\ve f^{dyn}+\ve f^{cont}(\ve u),\qquad
+  \ve K=-\frac{\partial\ve R}{\partial\ve u}=\ve K^{mat}+\ve K^{cont}.
+\end{equation}
+(\code{fint} ist bereits negativ, \code{fsur} sind die Knotenlasten \code{*CLOAD}.)
+
+\textbf{Lastschritte:} $t_n=n\,\Delta t$, $n=1,\dots,\min(\text{maxstep},\,t_{end}/\Delta t)$.
+Zu Beginn jedes Inkrements:
+\begin{enumerate}[itemsep=0pt]
+\item $\lambda_n=\lambda(t_n)$ aus der Lastkurve;
+\item $\ve f^{sur}=\lambda_n\hat{\ve F}$, $\ve u_D=\lambda_n\hat{\ve u}$
+  (Dirichlet-Werte werden direkt gesetzt);
+\item abhängige Freiheitsgrade konsistent setzen: $\ve u_s=\ve C\ve u_m$.
+\end{enumerate}
+
+\textbf{Newton-Iteration} (bis $\norm{\ve R_F}_2\le$ \code{tol} oder \code{maxiter}):
+\begin{equation}
+  \ve K_{FF}^{(k)}\,\Delta\ve u_F=\ve R_F^{(k)},\qquad
+  \ve u_F^{(k+1)}=\ve u_F^{(k)}+\alpha\,\Delta\ve u_F,
+\end{equation}
+mit $F$ = freie Freiheitsgrade (alle ohne Dirichlet-Randbedingung). Die
+Dirichlet-Freiheitsgrade werden aus dem Gleichungssystem gestrichen, da ihre
+Werte zu Beginn des Inkrements bereits gesetzt sind. Ohne Kontakt ist das
+Problem linear und konvergiert nach einer Iteration. Es gilt $\alpha=1$,
+außer bei Reibung (Abschnitt~\ref{sec:stab}).
+
+Nach Konvergenz: $\ve u_n\leftarrow\ve u$ (\code{u[:,1]=u[:,0]}),
+Zustandsvariablen und Reib-Ankerpunkte werden übernommen.
+
+\textbf{Reaktionskräfte} an den Dirichlet-Freiheitsgraden:
+\begin{equation}
+  \ve f^{reac}_D=-\ve R_D=-\big(\ve f^{int}+\ve f^{vol}+\ve f^{sur}+\ve f^{dyn}+\ve f^{cont}\big)_D.
+\end{equation}
+Das Gleichungssystem wird mit \code{numpy.linalg.solve} gelöst; vorher wird
+geprüft, ob Freiheitsgrade ohne Steifigkeit existieren (z.\,B.\ nicht
+verbundene Knoten oder nicht gekoppelte Rotationen) und ob das System
+singulär ist (Starrkörperbewegung).
+
+\subsection{Penalty-Kontakt mit starrem Körper}\label{sec:rigid}
+
+Für jeden Slave-Knoten $A$ mit $\ve x_A=\ve X_A+\ve u_A$ und $g_N<0$ (aktiv)
+folgt aus $\Pi_c=\tfrac12\epsilon_N g_N^2$:
+\begin{equation}
+  \ve f^{cont}_A=-\epsilon_N\,g_N\,\ve n,\qquad
+  \ve K^{cont}_{AA}=\epsilon_N\Big(\ve n\otimes\ve n+g_N\frac{\partial\ve n}{\partial\ve x}\Big).
+\end{equation}
+\begin{itemize}
+\item Ebene: $\partial\ve n/\partial\ve x=\ve 0$, also $\ve K_{AA}=\epsilon_N\,\ve n\otimes\ve n$.
+\item Kreis/Kugel mit $d=\norm{\ve x-\ve c}$:
+  \begin{equation}
+    \frac{\partial\ve n}{\partial\ve x}=\frac1d(\ve I-\ve n\otimes\ve n),\qquad
+    \ve K_{AA}=\epsilon_N\Big(\ve n\otimes\ve n+\frac{g_N}{d}(\ve I-\ve n\otimes\ve n)\Big).
+  \end{equation}
+\end{itemize}
+Der Beitrag koppelt nur die Freiheitsgrade des Slave-Knotens selbst; der
+starre Körper hat keine Unbekannten, seine Bewegung ist vorgegeben.
+
+\subsection{Knoten-zu-Segment-Kontakt zwischen deformierbaren Körpern (2D)}\label{sec:nts}
+
+\textbf{Kinematik.} Slave-Knoten $\ve x_s$, lineares Master-Segment
+$\ve x_1\to\ve x_2$ (Momentankonfiguration):
+\begin{equation}
+  l=\norm{\ve x_2-\ve x_1},\quad
+  \ve a=\frac{\ve x_2-\ve x_1}{l},\quad
+  \ve n=(a_2,-a_1),\quad
+  \xi=\frac{(\ve x_s-\ve x_1)\cdot\ve a}{l},\quad
+  g_N=(\ve x_s-\ve x_1)\cdot\ve n.
+\end{equation}
+Die Master-Segmente müssen gegen den Uhrzeigersinn um den Master-Körper
+orientiert sein, damit $\ve n$ nach außen zeigt. Kontakt ist aktiv für
+$0\le\xi\le1$ und $g_N<0$.
+
+\textbf{Suche:} Für jeden Slave-Knoten werden alle Segmente geprüft
+(Brute-Force); gewählt wird das Segment mit gültiger Projektion und
+kleinstem $|g_N|$.
+
+\textbf{Variation und Linearisierung} (vgl.\ Wriggers, \emph{Computational
+Contact Mechanics}). Mit dem Kontakt-Freiheitsgradvektor
+$\ve u_c=[\ve u_s,\ve u_1,\ve u_2]$ (6 Komponenten) und
+\begin{equation}
+  \ve N=\begin{bmatrix}\ve n\\-(1-\xi)\ve n\\-\xi\ve n\end{bmatrix},\qquad
+  \ve T=\begin{bmatrix}\ve a\\-(1-\xi)\ve a\\-\xi\ve a\end{bmatrix},\qquad
+  \ve N_0=\begin{bmatrix}\ve 0\\-\ve n\\\ve n\end{bmatrix}
+\end{equation}
+gilt
+\begin{equation}
+  \delta g_N=\ve N\cdot\delta\ve u_c,\qquad
+  \Delta\delta g_N=-\frac1l\big(\ve T\otimes\ve N_0+\ve N_0\otimes\ve T\big)
+  -\frac{g_N}{l^2}\,\ve N_0\otimes\ve N_0.
+\end{equation}
+Kontaktkraft und konsistente Kontaktsteifigkeit des NTS-Elements:
+\begin{align}
+  \ve f^c&=-\epsilon_N\,g_N\,\ve N,\\
+  \ve K^c&=\epsilon_N\Big(\ve N\otimes\ve N-\frac{g_N}{l}\big(\ve T\otimes\ve N_0+\ve N_0\otimes\ve T\big)
+  -\frac{g_N^2}{l^2}\,\ve N_0\otimes\ve N_0\Big).
+\end{align}
+Die beiden letzten Terme beschreiben die Rotation des Master-Segments; sie
+sind für die quadratische Konvergenz des Newton-Verfahrens nötig.
+Mehrere Kontaktpaare werden unabhängig ausgewertet und addieren ihre Beiträge
+zu $\ve f^{cont}$ und $\ve K$.
+
+\subsection{Reibung: diskrete Formulierung}\label{sec:fric}
+
+Normaldruck $p=-\epsilon_N g_N>0$. Die Reibkraft wirkt gegen die
+Relativbewegung: Residuum $\mathrel{+}=-t\,\partial g_T/\partial\ve u$,
+Tangente $\mathrel{+}=\partial(t\,\partial g_T/\partial\ve u)/\partial\ve u$
+(im Allgemeinen unsymmetrisch).
+
+\subsubsection{Knoten-zu-Segment (2D)}
+
+Ankerpunkt: konvektive Koordinate $\xi_0$ auf dem Master-Segment
+(materieller Punkt der Master-Fläche).
+\begin{equation}
+  g_T=(\ve x_s-\ve x_1)\cdot\ve a-\xi_0\,l=l\,(\xi-\xi_0),\qquad
+  \delta g_T=\ve T_0\cdot\delta\ve u_c,\qquad
+  \ve T_0=\begin{bmatrix}\ve a\\-(1-\xi_0)\ve a\\-\xi_0\ve a\end{bmatrix}+\frac{g_N}{l}\ve N_0.
+\end{equation}
+Mit $\ve A_1=[\ve 0,-\ve a,\ve a]$ ($\delta l=\ve A_1\cdot\delta\ve u_c$) und
+$\ve B=[\ve n,-(1-\xi_0)\ve n,-\xi_0\ve n]$:
+\begin{equation}
+  \frac{\partial\ve T_0}{\partial\ve u_c}=\frac1l\,\ve B\otimes\ve N_0
+  +\ve N_0\otimes\Big(\frac{\ve N}{l}-\frac{g_N}{l^2}\ve A_1\Big)
+  -\frac{g_N}{l^2}\,\ve A_1\otimes\ve N_0.
+\end{equation}
+Return-Mapping mit $t^{tr}=\epsilon_T g_T$:
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+Zustand & Kraft $t$ & Residuum & Tangente\\
+\midrule
+Haften $|t^{tr}|\le\mu_f p$ & $t^{tr}$ & $-t\,\ve T_0$ &
+  $\epsilon_T\,\ve T_0\otimes\ve T_0+t\,\partial\ve T_0/\partial\ve u_c$\\
+Gleiten & $\mu_f\,p\,s$,\ $s=\operatorname{sign}(t^{tr})$ & $-t\,\ve T_0$ &
+  $-\mu_f\epsilon_N s\,\ve T_0\otimes\ve N+t\,\partial\ve T_0/\partial\ve u_c$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Neuer Ankerpunkt: $\xi_0^{new}=\xi-t/(\epsilon_T l)$. Wechselt der Knoten das
+Segment, wird der materielle Ankerpunkt des alten Segments auf das neue
+projiziert. Ein neuer Kontakt erhält den Ankerpunkt an der Position des
+Knotens am Inkrementbeginn.
+
+\subsubsection{Starre Ebene / starrer Kreis (2D, 3D)}
+
+Ankerpunkt $\ve X_0$ fest im starren Körper, aktuelle Lage
+$\ve x_0=\ve X_0+\ve u_R(t)$, $\ve d=\ve x-\ve x_0$:
+\begin{equation}
+  \ve P=\ve I-\ve n\otimes\ve n,\quad
+  \ve C_n=\frac{\partial\ve n}{\partial\ve x},\quad
+  \ve g_T=\ve P\ve d,\quad
+  \frac{\partial\ve g_T}{\partial\ve u}=\ve G=\ve P-(\ve n\cdot\ve d)\,\ve C_n-\ve n\otimes(\ve C_n\ve d).
+\end{equation}
+Haften: $\ve t=\epsilon_T\ve g_T$, $\ve K=\epsilon_T\ve G$.\quad
+Gleiten: $\ve e=\ve t^{tr}/\norm{\ve t^{tr}}$, $\ve t=\mu_f p\,\ve e$,
+\begin{equation}
+  \ve K=-\mu_f\epsilon_N\,\ve e\otimes\ve n
+  +\frac{\mu_f p}{\norm{\ve t^{tr}}}\,\epsilon_T\,(\ve I-\ve e\otimes\ve e)\,\ve G.
+\end{equation}
+Residuumsbeitrag $-\ve t$, neuer Ankerpunkt $\ve x_0^{new}=\ve x-\ve t/\epsilon_T$.
+
+\subsubsection{Stabilisierung der Newton-Iteration}\label{sec:stab}
+
+Der Haft/Gleit-Wechsel ist nicht glatt. Zwei Maßnahmen ändern nur den
+Lösungsweg, nicht die Lösung:
+\begin{enumerate}
+\item \textbf{Tangentenwahl} (\code{TANGENT='previous'}): die Gleittangente
+  (ohne tangentiale Steifigkeit) wird nur verwendet, wenn der Knoten bereits
+  in der vorherigen Iteration in dieselbe Richtung geglitten ist, sonst die
+  Haft-Tangente. Der Prädiktor (Iteration~0, alter Kontaktdruck) zählt nicht.
+  Ändern sich die Zustände nicht mehr, ist die Tangente konsistent
+  (quadratische Konvergenz).
+\item \textbf{Schrittweitensteuerung:} würde ein gleitender Knoten über seinen
+  schmalen Haftbereich (Breite $2\mu_f p/\epsilon_T$) in die Gegenrichtung
+  springen, wird der Newton-Schritt verkürzt, so dass er (linearisiert)
+  gerade den Rand erreicht:
+  \begin{equation}
+    g_s+\alpha\,\Delta g_s=\frac{\mu_f p}{\epsilon_T}
+    \quad\Rightarrow\quad
+    \alpha=\max\Big(\frac{g_s-\mu_f p/\epsilon_T}{-\Delta g_s},\ \alpha_{min}\Big),
+    \qquad\alpha_{min}=10^{-3}.
+  \end{equation}
+\end{enumerate}
+
+\subsection{Elimination der linearen Zwangsbedingungen}\label{sec:elim}
+
+\subsubsection{Kopplungskoeffizienten der Ties}
+
+\begin{itemize}
+\item \textbf{node-to-surface:} jeder Slave-Knoten wird auf die Master-Linie
+  bzw.\ -Fläche projiziert (Linie geschlossen; bilineares Viereck per
+  Newton-Iteration für $\min\tfrac12\norm{\ve x(\xi,\eta)-\ve p}^2$):
+  \begin{equation}
+    \ve u_s=\sum_a N_a(\xi_p)\,\ve u_a.
+  \end{equation}
+\item \textbf{surface-to-surface (Mortar):}
+  \begin{equation}
+    \ve D\,\ve u_s=\ve M\,\ve u_m,\qquad
+    D_{ij}=\int_{\Gamma_c}N_i^sN_j^s\dd A,\qquad
+    M_{ik}=\int_{\Gamma_c}N_i^sN_k^m\dd A,\qquad
+    \ve C=\ve D^{-1}\ve M.
+  \end{equation}
+  Integriert wird segmentbasiert über die Überlappung von Slave- und
+  Master-Facetten (3D: Clipping der Vierecke nach Sutherland--Hodgman in der
+  Hilfsebene des Slave-Facets, Triangulierung, 7-Punkt-Regel). Dadurch
+  besteht die Formulierung den Patch-Test auch bei nicht passenden Netzen.
+\end{itemize}
+\code{ADJUST=YES} verschiebt die Slave-Knoten auf die Master-Fläche; Knoten
+außerhalb der Positionstoleranz (Standard 5\,\% der Facettengröße) werden
+nicht verbunden.
+
+\subsubsection{Kopplungskoeffizienten der Kopplungen}
+
+\begin{itemize}
+\item \textbf{RBE2:} abhängig sind die Kopplungsknoten,
+  $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ mit $[\ve r]_\times\ve v=\ve r\times\ve v$.
+\item \textbf{RBE3:} abhängig ist der Referenzknoten,
+  \begin{equation}
+    \te\theta_R=\sum_i\ve G_i\ve u_i,\quad \ve G_i=w_i\ve J^{-1}[\ve r_i]_\times,\qquad
+    \ve u_R=\sum_i\big(w_i\ve I-[\ve X_R-\ve X_c]_\times\ve G_i\big)\ve u_i.
+  \end{equation}
+  Gewichte $w_i=A_i\,f(r_i/r_0)$ mit Einzugsfläche $A_i$ und
+  $f\in\{1,\ 1-x,\ 1-x^2,\ 1-3x^2+2x^3\}$ (UNIFORM, LINEAR, QUADRATIC, CUBIC),
+  anschließend normiert. In 2D wird nur die Rotation um $z$ verwendet;
+  $\ve J^{-1}$ ist eine Pseudoinverse, nicht definierte Rotationen (alle
+  Knoten auf einer Linie) führen zu einer Fehlermeldung.
+\end{itemize}
+
+\subsubsection{Transformationsmatrix und reduziertes System}
+
+Alle Zwangsbedingungen werden zeilenweise in eine Abhängigkeitsmatrix $\ve A$
+geschrieben (Einheitsmatrix, Zeile des abhängigen Freiheitsgrades durch seine
+Koeffizienten ersetzt). Verkettete Bedingungen (ein Master ist selbst
+abhängig) werden durch wiederholte Multiplikation $\ve T\leftarrow\ve A\ve T$
+aufgelöst, bis keine Spalte eines abhängigen Freiheitsgrades mehr besetzt ist
+(sonst zyklisch $\to$ Fehler). Ergebnis:
+\begin{equation}
+  \ve u=\ve T\,\ve u_I,\qquad
+  \Delta\ve u=\ve T_F\,\Delta\ve u_F\quad(\ve T_F:\ \text{Spalten der freien unabhängigen Freiheitsgrade}).
+\end{equation}
+Eingesetzt in $\delta\ve u^T(\ve R-\ve K\Delta\ve u)=0$ mit
+$\delta\ve u=\ve T_F\,\delta\ve u_F$:
+\begin{equation}
+  \big(\ve T_F^T\ve K\ve T_F\big)\,\Delta\ve u_F=\ve T_F^T\ve R,\qquad
+  \ve u\leftarrow\ve u+\ve T_F\,\Delta\ve u_F.
+\end{equation}
+Konvergenzkriterium ist $\norm{\ve T_F^T\ve R}_2$. Nach Konvergenz:
+\begin{equation}
+  \ve f^{reac}_D=-\big(\ve T^T\ve R\big)_D,\qquad
+  \ve f^{constraint}=-\ve R\big|_{\text{Tie-/Kopplungs-Freiheitsgrade}}
+  \quad(\text{mit }\ve T^T\ve f^{constraint}=\ve 0).
+\end{equation}
+Regeln: eine Dirichlet-Randbedingung auf einem Tie-Slave entfernt den Tie für
+diesen Freiheitsgrad (Warnung, wie Abaqus). Bei RBE2-Kopplungsknoten oder
+RBE3-Referenzknoten ist das nicht möglich (Fehlermeldung, da
+Lagrange-Multiplikatoren nötig wären). Ein Knoten darf nur in einer Bedingung
+abhängig sein.
+
+\subsection{Gesamtalgorithmus}\label{sec:algo}
+
+\begin{lstlisting}
+read_inp                                   Eingabe (.inp)
+rotation_dofs, tie_preprocessing,          Zwangsbedingungen: Koeffizienten C
+coupling_preprocessing
+input_data                                 Elemente, edof, Dirichlet/Neumann-dofs
+tie_transformation                         T, T_F
+for n = 1..nsteps:                         Lastinkremente
+    lam_n = lam(t_n); f_sur = lam_n*F_hat; u_D = lam_n*u_hat;  u_s = C u_m
+    while ||R|| > tol:                     Newton
+        assembly           -> f_int, f_vol, K            (Elemente)
+        contact_rigid/nts  -> f_cont, K += K_cont        (+ Reibung)
+        R = f_int + f_vol + f_sur + f_dyn + f_cont
+        solve:  K_FF du_F = R_F  bzw.  T_F^T K T_F du_F = T_F^T R
+        Reibung: Schrittweite alpha
+    u_n = u;  friction_commit;  statVar0 = statVar
+    Reaktionen, Zwangskraefte, Ausgabe (.vtu, .vtp, Terminal)
+\end{lstlisting}
+
+%==============================================================================
+\section{Positionen im Code}\label{sec:code}
+
+\subsection{Verzeichnisstruktur}
+
+\begin{longtable}{>{\raggedright}p{0.45\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}}
+\toprule
+Datei & Inhalt\\
+\midrule\endhead
+\pos{FEM.py} & Hauptprogramm: Inkremente, Newton-Iteration, Ausgabe\\
+\pos{src_FEM/main/read_inp.py} & Einlesen des Abaqus-ähnlichen \code{.inp}-Formats\\
+\pos{src_FEM/main/get_input.py} & Aufbau der Element-, Material-, Löser- und Kontaktstrukturen\\
+\pos{src_FEM/main/structs.py} & leere Containerklassen (\code{element}, \code{mat\_param}, \code{solve\_param}, \code{contact\_param})\\
+\pos{src_FEM/main/assembly.py} & Elementschleife und Assemblierung\\
+\pos{src_FEM/main/solve.py} & Lösen des (reduzierten) linearen Systems\\
+\pos{src_FEM/main/tie_constraint.py} & Tie (NTS, Mortar) und Elimination aller Zwangsbedingungen\\
+\pos{src_FEM/main/coupling_constraint.py} & Kopplungen RBE2/RBE3, Rotationsfreiheitsgrade\\
+\pos{src_FEM/main/help_functions.py} & Lastkurve $\lambda(t)$\\
+\pos{src_FEM/element/ansatz_function.py} & Gaußpunkte und Ansatzfunktionen\\
+\pos{src_FEM/element/element_linear_elastic.py} & Kontinuumselement 2D/3D\\
+\pos{src_FEM/element/element_linear_elastic_1d.py} & Stabelement 1D\\
+\pos{src_FEM/element/hook_material.py} & Hooke-Material\\
+\pos{src_FEM/contact/penalty_contact_rigid.py} & Kontakt mit starrer Ebene / Kreis\\
+\pos{src_FEM/contact/penalty_contact_nts.py} & Knoten-zu-Segment-Kontakt (2D)\\
+\pos{src_FEM/contact/friction.py} & Coulomb-Reibung, Stabilisierung, Commit\\
+\pos{src_FEM/main/output_vtk.py}, \pos{create_unstructuredgrid_vtk.py}, \pos{output_terminal.py}, \pos{src_FEM/contact/output_rigid_vtk.py} & Ausgabe (.vtu, .vtp, Terminal)\\
+\pos{examples/}, \pos{tests/} & Beispiel-Eingabedateien, pytest-Tests\\
+\bottomrule
+\end{longtable}
+
+\subsection{Programmablauf in \texttt{FEM.py}}
+
+\begin{longtable}{>{\raggedright}p{0.55\textwidth}c>{\raggedright\arraybackslash}p{0.25\textwidth}}
+\toprule
+Schritt & Abschnitt & Position\\
+\midrule\endhead
+Einlesen (\code{read\_inp}) & -- & \pos{FEM.py:85}\\
+Rotationsfreiheitsgrade der Referenzknoten & \ref{sec:assembly} & \pos{FEM.py:88}\\
+Tie-Koeffizienten (vor \code{input\_data}, Knoten können verschoben werden) & \ref{sec:elim} & \pos{FEM.py:92}\\
+Kopplungskoeffizienten & \ref{sec:elim} & \pos{FEM.py:95}\\
+Element- und Freiheitsgradstrukturen (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.py:97}\\
+Transformationsmatrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:107}\\
+Kontaktpaare anlegen & \ref{sec:contact} & \pos{FEM.py:112-119}\\
+Verschiebungsvektor \code{u} (aktuell / konvergiert) & \ref{sec:newton} & \pos{FEM.py:132}\\
+Lastschrittschleife, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:137-139}\\
+Neumann-Last $\lambda\hat{\ve F}$, Dirichlet-Werte $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:145}, \pos{FEM.py:148}\\
+$\ve u_s=\ve C\ve u_m$ setzen & \ref{sec:elim} & \pos{FEM.py:151}\\
+Newton-Schleife & \ref{sec:newton} & \pos{FEM.py:157}\\
+Assemblierung der Elemente & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:166}\\
+Kontaktbeiträge je Paar & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:173-184}\\
+Residuum $\ve R$ & \ref{sec:newton} & \pos{FEM.py:188-190}\\
+Lösen und Update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:194}\\
+Reibung: Schrittweite $\alpha$ & \ref{sec:stab} & \pos{FEM.py:199-204}\\
+Übernahme nach Konvergenz (u, Ankerpunkte, statVar) & \ref{sec:newton} & \pos{FEM.py:225-229}\\
+Reaktionskräfte & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:233-239}\\
+Zwangskräfte & \ref{sec:elim} & \pos{FEM.py:242}\\
+Ausgabe & -- & ab \pos{FEM.py:259}\\
+\bottomrule
+\end{longtable}
+
+\subsection{Gleichungen $\to$ Code}
+
+Die Pfade sind relativ zu \pos{src_FEM/} angegeben.
+
+\subsubsection*{Kontinuum, Material, Element}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Gleichung & Abschnitt & Position\\
+\midrule\endhead
+Gaußpunkte und Gewichte & \ref{sec:gauss} & \pos{element/ansatz_function.py:18}\\
+Ansatzfunktionen $N_A$, $\partial N_A/\partial\xi$ (1D Z.\,71, 2D Z.\,81, 3D Z.\,99) & \ref{sec:iso} & \pos{element/ansatz_function.py:65}\\
+Lamé-Konstanten $\mu,\lambda$ & \ref{sec:mat} & \pos{element/hook_material.py:26-28}\\
+$\te\sigma=2\mu\te\varepsilon+\lambda\tr\te\varepsilon\,\ve I$ & \ref{sec:mat} & \pos{element/hook_material.py:33}\\
+$\Cbb_{ijkl}$ & \ref{sec:mat} & \pos{element/hook_material.py:34-35}\\
+$\ve J$, $\det\ve J$, Abbruch bei $\det\ve J\le0$ & \ref{sec:iso} & \pos{element/element_linear_elastic.py:54-60}\\
+$\dd V=\det\ve J\,w_q$ & \ref{sec:gauss} & \pos{element/element_linear_elastic.py:63}\\
+$\nabla N_A=\partial N_A/\partial\xi\cdot\ve J^{-1}$ & \ref{sec:iso} & \pos{element/element_linear_elastic.py:70}\\
+$\nabla\ve u^h$, $\te\varepsilon^h$ & \ref{sec:kin}/\ref{sec:iso} & \pos{element/element_linear_elastic.py:73-76}\\
+Materialaufruf & \ref{sec:mat} & \pos{element/element_linear_elastic.py:79}\\
+gemittelte Spannung, Volumen (\code{statVar}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:82-89}\\
+$\ve f^{vol}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:95}\\
+$\ve f^{int}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:96-97}\\
+$K_{e,AiBj}=\int N_{A,k}\Cbb_{ikjl}N_{B,l}\dd V$ (\code{Ke4}, \code{einsum}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:22}, \pos{:102-103}\\
+Stab: $\dd V=A\dd X$ & \ref{sec:elem} & \pos{element/element_linear_elastic_1d.py:59}\\
+Stab: $\varepsilon$, $\sigma=E\varepsilon$ & \ref{sec:mat} & \pos{element/element_linear_elastic_1d.py:72-77}\\
+Stab: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear_elastic_1d.py:94}, \pos{:99-100}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Assemblierung und Lösung}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Gleichung & Abschnitt & Position\\
+\midrule\endhead
+Elementtypen (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:127-131}\\
+Inzidenz \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:52-55}\\
+Freie / Dirichlet-Freiheitsgrade & \ref{sec:newton} & \pos{main/get_input.py:73-92}\\
+Elementschleife, Auswahl der Elementroutine & \ref{sec:assembly} & \pos{main/assembly.py:26-53}\\
+Assemblierungsoperator $\Assem$ & \ref{sec:assembly} & \pos{main/assembly.py:57-62}\\
+Lastkurve $\lambda(t)$ & \ref{sec:strong} & \pos{main/help_functions.py:13}\\
+$\ve K_{FF}\Delta\ve u_F=\ve R_F$, Update & \ref{sec:newton} & \pos{main/solve.py:43-69}\\
+Prüfung auf fehlende Steifigkeit / Singularität & \ref{sec:newton} & \pos{main/solve.py:19}\\
+$\ve T_F^T\ve K\ve T_F\Delta\ve u_F=\ve T_F^T\ve R$ & \ref{sec:elim} & \pos{main/solve.py:72-93}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Kontakt und Reibung}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Gleichung & Abschnitt & Position\\
+\midrule\endhead
+Kontaktparameter, Prüfungen, Reib-Historie (\code{input\_contact}) & \ref{sec:contact} & \pos{main/get_input.py:134}\\
+Starre Ebene: $g_N$, $\ve n$ & \ref{sec:contact} & \pos{contact/penalty_contact_rigid.py:52-55}\\
+Starrer Kreis: $g_N$, $\ve n$, $\partial\ve n/\partial\ve x$, Halbkreis & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:57-70}\\
+$\ve f_A=-\epsilon_N g_N\ve n$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:105}\\
+$\ve K_{AA}$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:107-110}\\
+Reibung starr: Ankerpunkt, Aufruf, Historie & \ref{sec:fric} & \pos{contact/penalty_contact_rigid.py:112-130}\\
+NTS-Kinematik $l,\ve a,\ve n,\xi,g_N$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:46}\\
+Vektoren $\ve N,\ve T,\ve N_0$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:61-63}\\
+$\ve f^c$, $\ve K^c$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:65-67}\\
+Kontaktsuche (Brute-Force, kleinstes $|g_N|$) & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:100-108}\\
+Einsortieren in $\ve f^{cont}$, $\ve K$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:115-121}\\
+Reibung NTS: Aufruf, Historie & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:123-136}\\
+Ankerpunkt $\xi_0$ (neu, Segmentwechsel) & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:145}\\
+Steuerparameter \code{ALPHA\_MIN}, \code{TANGENT} & \ref{sec:stab} & \pos{contact/friction.py:68-74}\\
+NTS: $p$, $g_T$, $\ve T_0$, $\partial\ve T_0/\partial\ve u_c$ & \ref{sec:fric} & \pos{contact/friction.py:87-99}\\
+NTS: Return-Mapping und Tangenten & \ref{sec:fric} & \pos{contact/friction.py:101-115}\\
+NTS: neuer Ankerpunkt, Schrittweitendaten & \ref{sec:fric}/\ref{sec:stab} & \pos{contact/friction.py:117-125}\\
+Starr: $\ve P$, $\ve g_T$, $\ve G$ & \ref{sec:fric} & \pos{contact/friction.py:135-142}\\
+Starr: Return-Mapping und Tangenten & \ref{sec:fric} & \pos{contact/friction.py:144-160}\\
+Übernahme der Ankerpunkte (\code{friction\_commit}) & \ref{sec:coulomb} & \pos{contact/friction.py:170}\\
+Schrittweite $\alpha$ & \ref{sec:stab} & \pos{contact/friction.py:180-187}\\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Zwangsbedingungen}
+
+\begin{longtable}{>{\raggedright}p{0.46\textwidth}c>{\raggedright\arraybackslash}p{0.35\textwidth}}
+\toprule
+Gleichung & Abschnitt & Position\\
+\midrule\endhead
+Ansatzfunktionen Linie / Viereck der Master-Facetten & \ref{sec:elim} & \pos{main/tie_constraint.py:66}, \pos{:71}\\
+Projektion auf Linie / Viereck (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:88}, \pos{:99}\\
+Integrationsregeln Mortar & \ref{sec:gauss} & \pos{main/tie_constraint.py:129-140}\\
+Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:149}\\
+node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:182}\\
+Mortar Linie: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:212}\\
+Mortar Fläche: Überlappung, Triangulierung, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:238}\\
+Assemblierung $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (Z.\,327) & \ref{sec:elim} & \pos{main/tie_constraint.py:282-334}\\
+Tie-Vorverarbeitung (Toleranz, Slave-Auswahl) & \ref{sec:elim} & \pos{main/tie_constraint.py:340}\\
+Matrix $\ve A$, Regeln für Dirichlet-Konflikte & \ref{sec:elim} & \pos{main/tie_constraint.py:458-504}\\
+Auflösen von Ketten $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:510-517}\\
+$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:523-535}\\
+Reaktionskräfte $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:543}\\
+$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:553}\\
+Zwangskräfte & \ref{sec:elim} & \pos{main/tie_constraint.py:563}\\
+Kreuzproduktmatrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:78}\\
+Rotationsfreiheitsgrade der Referenzknoten & \ref{sec:assembly} & \pos{main/coupling_constraint.py:88}\\
+Einzugsflächen $A_i$, Gewichtsfunktion $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:127}, \pos{:145}\\
+RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:248}\\
+RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:271-296}\\
+RBE3: $\ve u_R$, $\te\theta_R$ als Bedingungen & \ref{sec:elim} & \pos{main/coupling_constraint.py:304-325}\\
+\bottomrule
+\end{longtable}
+
+\subsection{Wichtige Datenstrukturen}
+
+\begin{itemize}
+\item \code{elements[e]} (\pos{get_input.py}): \code{mat} (Material:
+  \code{Element\_type}, \code{Parameter} $=[E,\nu]$ bzw.\ $[E,A]$), \code{cn}
+  (Knoten), \code{edof} (\code{[ndf][nen]} globale Freiheitsgrade), \code{Xe}
+  (\code{[ndm][nen]} Koordinaten), \code{statVar}, \code{statVar0} (aktuelle /
+  konvergierte Zustandsvariablen; 2D/3D: 9 Spannungskomponenten + Volumen).
+\item \code{u} (\pos{FEM.py}): \code{[nall,2]}, Spalte 0 aktuelle Iteration,
+  Spalte 1 letztes konvergiertes Inkrement (u.\,a.\ für Reib-Ankerpunkte
+  neuer Kontakte).
+\item \code{contact} (\pos{get_input.py:134}): \code{penalty},
+  \code{slave\_nodes}, \code{type} (\code{plane}, \code{circle}, \code{nts}),
+  Geometrie (\code{X\_R}, \code{normal}, \code{radius}, \code{half}, \code{u\_R},
+  \code{master\_segments}), Reibung (\code{mu}, \code{eps\_T}, \code{hist},
+  \code{hist\_trial}, \code{slipdir}, \code{lambda\_n}) und Ausgabe (\code{gap},
+  \code{nactive}, \code{state}, \code{tforce}, \code{fcont}).
+\item \code{tie} (\pos{tie_constraint.py:523}): \code{T}, \code{TF}, \code{Ts},
+  \code{slaveDofs}, \code{indepDofs}, \code{freeIndepDofs}, \code{tieDofs}.
+\end{itemize}
+
+\subsection{Erweiterung um ein neues Element / Material}
+
+\begin{enumerate}
+\item Neue Elementroutine mit derselben Signatur wie
+  \code{element\_linear\_elastic} anlegen,
+  \path{(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0)}; Rückgabe \code{(fvole, fdyne, finte, Ke)} mit der
+  Vorzeichenkonvention $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ und
+  $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
+\item In \pos{main/assembly.py:37-53} einen neuen \code{Element\_type} verzweigen.
+\item In \pos{main/read_inp.py:127} den Elementtyp bzw.\ die Materialparameter registrieren.
+\item Für inelastisches Material die Geschichtsvariablen in \code{statVar}
+  ablegen und aus \code{statVar0} lesen; die Übernahme nach Konvergenz erfolgt
+  bereits in \pos{FEM.py:228-229}.
+\end{enumerate}
+
+\subsection{Hinweise und Einschränkungen}
+
+\begin{itemize}
+\item Theorie kleiner Verzerrungen, nur Hooke-Material, eine Elementart und ein
+  Step pro Modell; Statik (\code{fdyn}$\,=0$).
+\item Kontakt: Penalty-Verfahren (Durchdringung $\sim p_N/\epsilon_N$),
+  Knoten-zu-Segment nur in 2D mit linearen Segmenten, Brute-Force-Suche, kein
+  Selbstkontakt; zweiseitiger Kontakt kann sperren (Warnung).
+\item Dichte Matrizen: Speicher und Rechenzeit wachsen mit $n^2$ bzw.\ $n^3$.
+\item Die Volumenkraft \code{*DLOAD} wird nicht mit der Lastkurve skaliert.
+\item In \code{shape\_function} und den Elementroutinen wird der
+  Ansatzfunktionsindex als \code{aa + nqp*q} gebildet. Das ist korrekt,
+  solange \code{nqp == nen} oder \code{nqp == 1} gilt (alle vorhandenen
+  Elementtypen); bei einer anderen Kombination (z.\,B.\ 9 Gaußpunkte bei
+  4 Knoten) müsste der Index \code{aa + nen*q} lauten.
+\end{itemize}
+
+%==============================================================================
+\begin{thebibliography}{9}
+\bibitem{wriggers} P.~Wriggers: \emph{Computational Contact Mechanics}. Springer, 2006.
+\bibitem{hughes} T.\,J.\,R.~Hughes: \emph{The Finite Element Method}. Dover, 2000.
+\bibitem{simo} J.\,C.~Simo, T.\,J.\,R.~Hughes: \emph{Computational Inelasticity}. Springer, 1998 (Return-Mapping).
+\bibitem{wohlmuth} B.\,I.~Wohlmuth: \emph{Discretization Methods and Iterative Solvers Based on Domain Decomposition}. Springer, 2001 (Mortar-Methoden).
+\end{thebibliography}
+
+\end{document}

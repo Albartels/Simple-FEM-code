@@ -3,7 +3,7 @@
 ### A simple Finite Element Code for testing material routines and material models
 The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
 
-A documentation (in German) of the underlying continuum mechanics with contact, the finite element discretization and assembly, and the corresponding positions in the code is given in [`docs/Dokumentation.md`](docs/Dokumentation.md).
+A documentation (in German) of the underlying continuum mechanics with contact, the finite element discretization and assembly, and the corresponding positions in the code is given in [`docs/Dokumentation.pdf`](docs/Dokumentation.pdf) (LaTeX source: `docs/Dokumentation.tex`, Markdown version: [`docs/Dokumentation.md`](docs/Dokumentation.md)).
 
 ### Restrictions of the Finite Element Code
 Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D (see below). 
