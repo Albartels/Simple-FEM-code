@@ -58,7 +58,8 @@ def output_contact(ndm,ndf,contact,fcont):
     for ii in range(ndm):
         text+='    %1i F_contact' %(ii+1)
     if friction:
-        text+='  State      |F_T|'
+        # mortar: tangential traction (like the pressure), otherwise force
+        text+='  State      |t_T|' if mortar else '  State      |F_T|'
     if mortar:
         text+='     Pressure'
     print(text)

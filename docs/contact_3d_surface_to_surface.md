@@ -545,7 +545,24 @@ Stufe 3: Reibung
 - Tests: $\mathbf G$ gegen FD, Haft- und Gleit-Tangente gegen FD, Ankerpunkt nach
   Return Mapping, volles Gleiten ($|\mathbf t| = \mu p$ an jedem Knoten, Resultierende in
   Bewegungsrichtung), Haften, Beispiel `examples/contact_friction_3d.inp`.
-- Mortar-Reibung: offen.
+- Mortar — **umgesetzt** (`mortar_friction` in `penalty_contact_mortar3d.py`):
+  objektiver gewichteter Gleitweg pro Slave-Knoten (Gitterle et al. 2010)
+  $\tilde{\mathbf u}_j = \sum_l (M_{jl}-M^n_{jl})\mathbf x_l - \sum_k (D_{jk}-D^n_{jk})\mathbf x_k$
+  ($D^n$, $M^n$: Zeilen des letzten konvergierten Inkrements bzw. bei neuem Kontakt des
+  Inkrementanfangs, ausgewertet mit den aktuellen Lagen: Gleiten relativ zu den
+  materiellen Punkten des Masters; Starrkörperbewegungen erzeugen keinen Gleitweg).
+  History: tangentiale Spannung $\mathbf t^n_j$ und die Zeilen $D^n$, $M^n$.
+  Versuchsspannung
+  $\mathbf t_{tr} = (\mathbf 1-\mathbf n_j\otimes\mathbf n_j)(\mathbf t^n_j + \varepsilon_T\tilde{\mathbf u}_j/A_j)$,
+  Return Mapping wie oben; der Spannungsvektor $\mathbf z_j = p_j\mathbf n_j + \mathbf t_j$
+  wird über $D$, $M$ verteilt. Tangente konsistent (Ableitungen von $D$, $M$, $\mathbf n_j$,
+  $A_j$ wie im reibungsfreien Fall).
+- Tests: Tangente gegen FD (Haften, Gleiten), volles Gleiten ($|\mathbf t_j| = \mu p_j$,
+  Resultierende $\mu F_N$ in Bewegungsrichtung), Haften; Beispiel
+  `examples/contact_mortar_friction_3d.inp` (Laufzeit ~2 min, nur Einlesen im Test).
+- Beobachtung: schon die Normalbelastung erzeugt wegen unterschiedlicher Querdehnung der
+  Körper Tangentialspannungen; bei $\mu=0.5$ gleiten die Randknoten (Teilgleiten).
+- Offen: Laufzeit (Complex-Step pro Facettenpaar, Python-Schleifen).
 
 Stufe 4 (optional): Augmented Lagrange (Uzawa) um den Newton-Löser für genaue
 Kontaktbedingung ohne großes $\varepsilon_N$.

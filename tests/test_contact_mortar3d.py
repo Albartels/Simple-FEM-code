@@ -27,7 +27,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 from src_FEM.main.read_inp import read_inp, InputError
 from src_FEM.contact.penalty_contact_mortar3d import mortar_pair, \
     mortar_pair_derivatives, contact_mortar3d
-from test_contact_nts3d import two_blocks, run, uz, assert_quadratic
+from src_FEM.contact.friction import STICK, SLIP
+from test_contact_nts3d import two_blocks, run, uz, assert_quadratic, \
+    friction_blocks, FN
 
 EXAMPLES = os.path.join(ROOT, 'examples')
 NDF = 3
@@ -217,9 +219,14 @@ def test_error_type(tmp_path):
         read_inp(model_file(tmp_path, ctype=', TYPE=EDGE TO SURFACE'))
 
 
-def test_error_friction(tmp_path):
-    with pytest.raises(InputError, match='surface-to-surface'):
-        read_inp(model_file(tmp_path, ctype=S2S, friction='0.3'))
+def test_friction_is_read(tmp_path):
+    cp = read_inp(model_file(tmp_path, ctype=S2S, friction='0.3'))[21][0]
+    assert cp[2][2] == 'mortar' and cp[3]['mu'] == 0.3
+
+
+def test_friction_example_is_read():
+    cp = read_inp(os.path.join(EXAMPLES, 'contact_mortar_friction_3d.inp'))
+    assert cp[21][0][2][2] == 'mortar' and cp[21][0][3]['mu'] == 0.3
 
 
 def test_error_node_slave(tmp_path):
@@ -230,3 +237,91 @@ def test_error_node_slave(tmp_path):
     fn.write_text(text)
     with pytest.raises(InputError, match='TYPE=ELEMENT'):
         read_inp(str(fn))
+
+
+###############################################################################
+# 5) Coulomb friction
+###############################################################################
+def friction_model(mu, eps_T=1e3):
+    X1, contact = small_model()
+    contact.mu = mu
+    contact.eps_T = eps_T
+    contact.hist = [None]*9
+    contact.lambda_n = 0.0
+    contact.slipdir = [None]*9
+    # u[:,1]: beginning of the increment, u[:,0]: the master slides
+    rng = np.random.default_rng(5)
+    U = np.zeros((75, 2))
+    U[27:, 0] = np.tile([0.01, -0.007, 0.0], 16)+1e-3*rng.standard_normal(48)
+    return X1, contact, U
+
+
+def forces_fr(X1, contact, U, slipdir):
+    contact.slipdir = list(slipdir)
+    f = np.zeros(75)
+    K = np.zeros((75, 75))
+    contact_mortar3d(3, 3, 25, X1, U, contact, f, K)
+    return f, K
+
+
+@pytest.mark.parametrize('mu,state', [(10.0, STICK), (0.1, SLIP)])
+def test_friction_tangent(mu, state):
+    # consistent tangent for stick and slip (slip direction of the last
+    # iteration = current direction: slip tangent)
+    X1, c, U = friction_model(mu)
+    forces_fr(X1, c, U, [None]*9)
+    slipdir = list(c.slipdir)
+    f, K = forces_fr(X1, c, U, slipdir)
+    assert list(c.state) == [state]*9
+    h = 1e-7
+    K_fd = np.zeros((75, 75))
+    for ii in range(75):
+        Up, Um = U.copy(), U.copy()
+        Up[ii, 0] += h
+        Um[ii, 0] -= h
+        K_fd[:, ii] = -(forces_fr(X1, c, Up, slipdir)[0] -
+                        forces_fr(X1, c, Um, slipdir)[0])/(2*h)
+    assert np.allclose(K, K_fd, rtol=0, atol=1e-6*np.abs(K).max())
+    assert np.allclose(f.reshape(-1, 3).sum(axis=0), 0.0, atol=1e-12)
+    # the traction t acts in the direction of the slip of the slave
+    # relative to the master (the master slides in (0.01,-0.007))
+    for t in c.tforce:
+        assert t[:2]@np.array([-0.01, 0.007]) > 0.95*0.0122*np.linalg.norm(t)
+    if state == SLIP:
+        assert np.allclose(np.linalg.norm(c.tforce, axis=1),
+                           mu*c.pressure, rtol=1e-12)
+
+
+def test_full_slip_mortar(tmp_path):
+    mu = 0.1
+    shift = np.array([0.03, 0.04])
+    res, out, gA, gB = friction_blocks(tmp_path, mu, shift, penalty=1e6,
+                                       ctype=S2S)
+    assert 'no convergence' not in out
+    c = res['contacts'][0]
+    assert list(c.state) == [SLIP]*16
+    assert np.allclose(np.linalg.norm(c.tforce, axis=1), mu*c.pressure,
+                       rtol=1e-10)
+    # resultant normal and friction force (traction times nodal area)
+    assert np.sum(c.area*c.pressure) == pytest.approx(FN, rel=1e-3)
+    FT = np.sum(c.area[:, None]*c.tforce, axis=0)
+    assert FT[:2]/np.linalg.norm(FT[:2]) == \
+        pytest.approx(shift/np.linalg.norm(shift), abs=1e-2)
+    assert np.linalg.norm(FT) == pytest.approx(mu*FN, rel=1e-3)
+    assert np.allclose(res['fcont'].reshape(-1, NDF).sum(axis=0), 0.0,
+                       atol=1e-9)
+
+
+def test_stick_mortar(tmp_path):
+    # the different lateral expansion of the blocks under the normal load
+    # alone gives tangential tractions (with mu=0.5 the boundary nodes slip
+    # already without lateral displacement): large mu for full stick
+    mu = 5.0
+    res, out, gA, gB = friction_blocks(tmp_path, mu, (1e-5, 0.0),
+                                       penalty=1e6, ctype=S2S)
+    assert 'no convergence' not in out
+    c = res['contacts'][0]
+    assert list(c.state) == [STICK]*16
+    assert np.all(np.linalg.norm(c.tforce, axis=1) < mu*c.pressure)
+    assert np.allclose(res['fcont'].reshape(-1, NDF).sum(axis=0), 0.0,
+                       atol=1e-9)

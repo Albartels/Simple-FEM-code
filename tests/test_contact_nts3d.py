@@ -386,7 +386,8 @@ def test_friction_force_and_tangent(mu, state):
 FN = 10.0*0.36
 
 
-def friction_blocks(tmp_path, mu, shift, inc=10, name='model.inp'):
+def friction_blocks(tmp_path, mu, shift, inc=10, name='model.inp',
+                    penalty=1e5, ctype=''):
     # upper block (3x3) pressed onto the lower block (2x2) with P=-10 and
     # moved sideways at the top (non-matching meshes, small initial overlap)
     # load increments: with large increments the stick predictor shears the
@@ -394,8 +395,8 @@ def friction_blocks(tmp_path, mu, shift, inc=10, name='model.inp'):
     d = 1e-5
     text, gA, gB = two_blocks((2, 2, 1), (3, 3, 1),
                               x_upper=((0.15, 0.2, 1-d), (0.75, 0.8, 1.2-d)),
-                              penalty=1e5, p=-10.0, inc=inc,
-                              friction='%g' % mu, shift=shift)
+                              penalty=penalty, p=-10.0, inc=inc,
+                              friction='%g' % mu, shift=shift, ctype=ctype)
     # first increment: nodes with a small contact force switch between open
     # and closed a few times
     text = text.replace('15, 1e-9', '30, 1e-9')

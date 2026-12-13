@@ -41,12 +41,28 @@
 # Sign convention of the code: rsd = fint + fvol + fsur + fcont, where fint
 # is already defined as negative internal force, and K = -d(rsd)/du.
 #
+# Optional Coulomb friction (contact.mu>0, algorithm as in friction.py),
+# objective weighted slip increment of slave node j (Gitterle et al. 2010)
+#   u_j = sum_l (M_jl - M^n_jl) x_l - sum_k (D_jk - D^n_jk) x_k
+# with the rows D^n, M^n of the last converged increment (new contact: of
+# the beginning of the increment), evaluated with the current positions,
+# i.e. the slip of the slave relative to the material points of the master.
+# History: tangential traction t^n_j and the rows D^n, M^n.
+#   trial  t_tr = P_j (t^n_j + eps_T u_j/A_j),   P_j = I - n_j x n_j
+#   stick  |t_tr| <= mu p_j: t = t_tr
+#   slip   t = mu p_j e,  e = t_tr/|t_tr|
+# The traction z_j = p_j n_j + t_j (t: on the master, -t on the slave) is
+# distributed with D and M: slave -D_jk z_j, master M_jl z_j. Consistent
+# tangent (with the derivatives of D, M, n_j, A_j, see above), stabilization
+# of the Newton iteration as in friction.py.
+#
 # coded by abartels
 ###############################################################################
 
 import numpy as np
 
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
+from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # corner coordinates of the bilinear quadrilateral
 XI_A=np.array([-1.0,1.0,1.0,-1.0])
@@ -244,13 +260,112 @@ def mortar_setup(contact):
     contact.node_faces=node_faces
 
 
+def find_pairs(Xs,Xm,faces):
+    # pairs (a,b,D,M) of the slave faces a in faces (coordinates Xs) and the
+    # master faces b (coordinates Xm) with overlap: bounding boxes (enlarged
+    # by the face sizes) and opposite normals
+    box=lambda X: (X.min(axis=0),X.max(axis=0))
+    mlo,mhi=map(np.array,zip(*[box(X) for X in Xm]))
+    msize=np.max(mhi-mlo,axis=1)
+    mnrm=face_normal(np.array(Xm))
+    pairs=[]
+    for a in faces:
+        X=Xs[a]
+        lo,hi=box(X)
+        delta=max(np.max(hi-lo),0.0)
+        snrm=face_normal(X[None])[0]
+        cand=np.nonzero(np.all((lo-delta-msize[:,None]<=mhi)
+                               &(hi+delta+msize[:,None]>=mlo),axis=1)
+                        &(mnrm@snrm<0.0))[0]
+        for b in cand:
+            res=mortar_pair(X[None],Xm[b][None])
+            if res is not None:
+                pairs.append((a,b,res[0][0],res[1][0]))
+    return pairs
+
+
+def mortar_rows(pairs,sfaces,mfaces,node):
+    # rows of D and M of one slave node: {slave node: D_jk},{master node: M_jl}
+    Drow={}
+    Mrow={}
+    for (a,b,D,M) in pairs:
+        if node not in sfaces[a]:
+            continue
+        al=list(sfaces[a]).index(node)
+        for k,nn in enumerate(sfaces[a]):
+            Drow[nn]=Drow.get(nn,0.0)+D[al,k]
+        for l,nn in enumerate(mfaces[b]):
+            Mrow[nn]=Mrow.get(nn,0.0)+M[al,l]
+    return Drow,Mrow
+
+
+def old_rows(contact,j,x_n):
+    # D, M rows of slave node j at the beginning of the increment (new
+    # contact during the increment); cached for the increment
+    key=getattr(contact,'lambda_n',None)
+    if getattr(contact,'rows_key',None)!=key:
+        contact.rows_cache={}
+        contact.rows_key=key
+    if j not in contact.rows_cache:
+        sfaces=contact.slave_faces
+        mfaces=contact.master_segments
+        Xs=[np.array([x_n(nn) for nn in f]) for f in sfaces]
+        Xm=[np.array([x_n(nn) for nn in f]) for f in mfaces]
+        pairs=find_pairs(Xs,Xm,[a for (a,c) in contact.node_faces[j]])
+        contact.rows_cache[j]=mortar_rows(pairs,sfaces,mfaces,
+                                          contact.slave_nodes[j])
+    return contact.rows_cache[j]
+
+
+def mortar_friction(n,dn,p,dp,A,dA,d,dd,hist,eps_T,mu,e_prev,x,dE):
+    # Coulomb friction of one slave node (see header): tangential traction t
+    # and its derivative dt, state, trial values
+    #   hist: (t_n, D_n row, M_n row) of the last converged increment
+    #   dE(node): 3 x nl matrix of du_node/du (local dofs)
+    (t_n,Dn,Mn)=hist
+    dn_=np.zeros(3)
+    ddn=0.0
+    for nn,c in Mn.items():
+        dn_=dn_+c*x(nn)
+        ddn=ddn+c*dE(nn)
+    for nn,c in Dn.items():
+        dn_=dn_-c*x(nn)
+        ddn=ddn-c*dE(nn)
+    ut=d-dn_                                  # weighted slip increment
+    dut=dd-ddn
+    v=t_n+eps_T*ut/A
+    dv=eps_T*(dut/A-np.outer(ut,dA)/A**2)
+    nv=np.dot(n,v)
+    t_tr=v-nv*n
+    dt_tr=dv-np.outer(n,n@dv+v@dn)-nv*dn
+    nt=np.linalg.norm(t_tr)
+
+    limit=None
+    if nt<=mu*p:
+        state=STICK
+        t=t_tr
+        dt=dt_tr
+    else:
+        state=SLIP
+        e=t_tr/nt
+        t=mu*p*e
+        slip_tangent=not (TANGENT=='previous' and
+                          (e_prev is None or np.dot(e,e_prev)<=0.0))
+        if slip_tangent:
+            dt=mu*np.outer(e,dp)+mu*p/nt*(np.eye(3)-np.outer(e,e))@dt_tr
+            # step length control: tangential trial "gap" in slip direction
+            limit=(e@dt_tr/eps_T,nt/eps_T,mu*p/eps_T)
+        else:
+            # no slip in this direction in the last iteration: stick tangent
+            # (stabilization)
+            dt=dt_tr
+    return (t,dt,state,limit)
+
+
 def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
 
     if ndm!=3:
         raise SystemExit('Error: surface-to-surface contact requires ndm=3')
-    if getattr(contact,'mu',0.0)>0.0:
-        raise SystemExit('Error: friction is not implemented for the '
-                         'surface-to-surface contact')
     mortar_setup(contact)
 
     eps=contact.penalty
@@ -264,38 +379,31 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     Xs=[np.array([x(nn) for nn in f]) for f in sfaces]
     Xm=[np.array([x(nn) for nn in f]) for f in mfaces]
 
+    # friction: positions at the beginning of the increment (last converged
+    # state u[:,1]), state and history (trial values)
+    mu=getattr(contact,'mu',0.0)
+    if mu>0.0:
+        x_n=lambda node: X1[node-1,0:3]+u[dofs(node),1]
+        contact.state=np.full(len(snodes),OPEN)
+        contact.tforce=np.zeros((len(snodes),3))
+        contact.hist_trial=[None]*len(snodes)
+        contact.limiter=[]
+
     # nodal normals of the slave surface
     nrm=np.zeros((len(snodes),3))
     for j,nf in enumerate(contact.node_faces):
         Xf=np.array([[Xs[a] for (a,c) in nf]])
         nrm[j]=nodal_normal(Xf,[c for (a,c) in nf])[0]
 
-    # candidate pairs: bounding boxes and opposite normals
-    box=lambda X: (X.min(axis=0),X.max(axis=0))
-    mlo,mhi=map(np.array,zip(*[box(X) for X in Xm]))
-    msize=np.max(mhi-mlo,axis=1)
-    mnrm=face_normal(np.array(Xm))
-    snrm=face_normal(np.array(Xs))
-
-    pairs=[]
+    # mortar integrals of all pairs of faces, weighted gaps, nodal areas
+    pairs=find_pairs(Xs,Xm,range(len(sfaces)))
     A=np.zeros(len(snodes))
     d=np.zeros((len(snodes),3))
-    for a,X in enumerate(Xs):
-        lo,hi=box(X)
-        delta=max(np.max(hi-lo),0.0)
-        cand=np.nonzero(np.all((lo-delta-msize[:,None]<=mhi)
-                               &(hi+delta+msize[:,None]>=mlo),axis=1)
-                        &(mnrm@snrm[a]<0.0))[0]
-        for b in cand:
-            res=mortar_pair(X[None],Xm[b][None])
-            if res is None:
-                continue
-            D,M=res[0][0],res[1][0]
-            pairs.append((a,b,D,M))
-            for al,nn in enumerate(sfaces[a]):
-                j=sidx[nn]
-                A[j]+=np.sum(D[al])
-                d[j]+=M[al]@Xm[b]-D[al]@X
+    for (a,b,D,M) in pairs:
+        for al,nn in enumerate(sfaces[a]):
+            j=sidx[nn]
+            A[j]+=np.sum(D[al])
+            d[j]+=M[al]@Xm[b]-D[al]@Xs[a]
 
     # weighted gaps, active set
     Amax=np.max(A) if len(A)>0 else 0.0
@@ -313,7 +421,20 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         jpairs=[(ip,list(sfaces[a]).index(snodes[j]))
                 for ip,(a,b,D,M) in enumerate(pairs) if snodes[j] in sfaces[a]]
         nf=contact.node_faces[j]
-        # local nodes: nodes of the pairs and of the faces of the normal
+
+        # friction history: traction and D, M rows of the last converged
+        # increment (new contact: rows at the beginning of the increment)
+        hist=None
+        if mu>0.0:
+            hist=contact.hist[j]
+            if hist is None:
+                (Dn,Mn)=old_rows(contact,j,x_n)
+                if sum(Dn.values())<=1.0e-10*Amax:
+                    (Dn,Mn)=mortar_rows(pairs,sfaces,mfaces,snodes[j])
+                hist=(np.zeros(3),Dn,Mn)
+
+        # local nodes: nodes of the pairs, of the faces of the normal and of
+        # the friction history
         loc={}
         for (ip,al) in jpairs:
             (a,b,D,M)=pairs[ip]
@@ -322,8 +443,16 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         for (a,c) in nf:
             for nn in sfaces[a]:
                 loc.setdefault(nn,len(loc))
+        if hist is not None:
+            for nn in list(hist[1])+list(hist[2]):
+                loc.setdefault(nn,len(loc))
         nl=3*len(loc)
         li=lambda nn: slice(3*loc[nn],3*loc[nn]+3)
+
+        def dE(nn):
+            E=np.zeros((3,nl))
+            E[:,li(nn)]=np.eye(3)
+            return E
 
         # normal and its derivative
         Xf=np.array([Xs[a] for (a,c) in nf])
@@ -333,8 +462,8 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             for k,nn in enumerate(sfaces[a]):
                 dn[:,li(nn)]+=dn_f[:,12*f+3*k:12*f+3*k+3]
 
-        bvec=np.zeros(nl)
-        db=np.zeros((nl,nl))
+        # mortar coefficients of the node and derivatives of d_j, A_j
+        terms=[]
         dA=np.zeros(nl)
         dd=np.zeros((3,nl))
         for (ip,al) in jpairs:
@@ -350,9 +479,7 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
                 (sgn,coef,dcoef,xk)=(-1.0,D[al,k],dD[al,k],Xs[a][k]) if k<4 \
                     else (1.0,M[al,k-4],dM[al,k-4],Xm[b][k-4])
                 r=li(nn)
-                bvec[r]+=sgn*coef*n
-                db[r][:,pmap]+=sgn*np.outer(n,dcoef)
-                db[r]+=sgn*coef*dn
+                terms.append((r,sgn,coef,dcoef,pmap))
                 dd[:,pmap]+=sgn*np.outer(xk,dcoef)
                 dd[:,r]+=sgn*coef*np.eye(3)
                 if k<4:
@@ -361,16 +488,41 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         # p = -eps g/A,  g = n . d
         dg=d[j]@dn+n@dd
         dp=-eps*dg/A[j]+eps*g[j]/A[j]**2*dA
-        Kj=-(np.outer(bvec,dp)+pres[j]*db)
+
+        # contact traction z = p n + t and its derivative
+        z=pres[j]*n
+        dz=np.outer(n,dp)+pres[j]*dn
+        if mu>0.0:
+            (t,dt,state,limit)=mortar_friction(
+                n,dn,pres[j],dp,A[j],dA,d[j],dd,hist,contact.eps_T,mu,
+                contact.slipdir[j],x,dE)
+            z=z+t
+            dz=dz+dt
+            contact.slipdir[j]=t/np.linalg.norm(t) if state==SLIP else None
+            contact.state[j]=state
+            contact.tforce[j]=t
+            contact.hist_trial[j]=(t,)+mortar_rows(pairs,sfaces,mfaces,
+                                                   snodes[j])
+
+        # forces -D_jk z (slave), M_jl z (master) and tangent K = -df/du
+        f=np.zeros(nl)
+        Kj=np.zeros((nl,nl))
+        for (r,sgn,coef,dcoef,pmap) in terms:
+            f[r]+=sgn*coef*z
+            Kj[r][:,pmap]-=sgn*np.outer(z,dcoef)
+            Kj[r]-=sgn*coef*dz
 
         gd=np.zeros(nl,dtype=int)
         for nn in loc:
             gd[li(nn)]=dofs(nn)
-        fcont[gd]+=pres[j]*bvec
+        fcont[gd]+=f
         K[np.ix_(gd,gd)]+=Kj
+        if mu>0.0 and limit is not None:
+            contact.limiter.append((list(gd),)+limit)
 
     contact.gap=gap
     contact.pressure=pres
+    contact.area=A
     contact.nactive=int(np.sum(active))
     contact.segment=np.zeros(len(snodes),dtype=int)
 
