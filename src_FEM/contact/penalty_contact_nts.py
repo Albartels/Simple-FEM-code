@@ -41,6 +41,7 @@
 import numpy as np
 
 from src_FEM.contact.friction import nts_friction, OPEN, SLIP
+from src_FEM.contact.penalty_contact_nts3d import contact_nts3d
 
 
 def nts_kinematics(xs,x1,x2):
@@ -70,8 +71,11 @@ def nts_element(xs,x1,x2,eps):
 
 def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
 
+    if ndm==3:
+        # 3d: node-to-surface contact with bilinear master faces
+        return contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K)
     if ndm!=2:
-        raise SystemExit('Error: node-to-segment contact only in 2d')
+        raise SystemExit('Error: node-to-segment contact only in 2d and 3d')
 
     eps=contact.penalty
     x=lambda node: X1[node-1,0:2]+u[[(node-1)*ndf,(node-1)*ndf+1],0]

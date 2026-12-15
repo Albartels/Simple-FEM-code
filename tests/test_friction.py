@@ -390,7 +390,9 @@ def test_friction_is_read(tmp_path):
     ('*SURFACE INTERACTION, NAME=ROUGH\n*FRICTION\n0.1\n',
      ', INTERACTION=SMOOTH', 'not defined'),
     ('*SURFACE INTERACTION, NAME=ROUGH\n*FRICTION\n0.1\n',
-     ', INTERACTION=ROUGH, TYPE=SURFACE TO SURFACE', 'not supported'),
+     ', INTERACTION=ROUGH, ADJUST=0.1', 'not supported'),
+    ('*SURFACE INTERACTION, NAME=ROUGH\n*FRICTION\n0.1\n',
+     ', INTERACTION=ROUGH, TYPE=SURFACE TO SURFACE', 'only implemented in 3d'),
 ])
 def test_friction_input_errors(tmp_path, friction, pair, msg):
     fn = friction_model(tmp_path, friction,

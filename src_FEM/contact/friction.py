@@ -43,6 +43,11 @@
 #    slip : e = t_tr/|t_tr|,
 #           K = -mu eps_N e x n + mu p/|t_tr| eps_T (I - e x e) G
 #
+# 3) node-to-surface (3d): see penalty_contact_nts3d.py (nts3d_friction),
+#    anchor: convective coordinates xi_0 on the master face, tangential gap
+#    g_T = (I - n x n)(x_s - x_m(xi_0)) (vector), same return mapping and
+#    stabilization as for the rigid body
+#
 # Newton iteration (non-smooth stick/slip switch):
 # - the slip tangent has no tangential stiffness. It is only used for a
 #   node which slipped in the same direction already in the last Newton

@@ -251,9 +251,17 @@ N1_TOP, B1_TOP""")
         read_inp(fn)
 
 
-def test_error_slave_element_surface(tmp_path):
+def test_slave_element_surface(tmp_path):
+    # an element surface as slave surface: its nodes are the slave nodes
     fn = write(tmp_path, TWO_BLOCKS % """*CONTACT PAIR, PENALTY=1e4
 N2_BOTTOM, B1_TOP
 B2_BOTTOM, B1_TOP""")
-    with pytest.raises(InputError, match='TYPE=NODE'):
+    contacts = read_inp(fn)[21]
+    assert contacts[0][2][1] == contacts[1][2][1] == [5, 6]
+
+
+def test_error_slave_surface_undefined(tmp_path):
+    fn = write(tmp_path, TWO_BLOCKS % """*CONTACT PAIR, PENALTY=1e4
+NOT_DEFINED, B1_TOP""")
+    with pytest.raises(InputError, match='slave surface NOT_DEFINED'):
         read_inp(fn)

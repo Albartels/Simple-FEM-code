@@ -22,7 +22,10 @@
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
+#   python FEM.py examples/contact_nts_3d.inp        # node-to-surface 3d
+#   python FEM.py examples/contact_mortar_3d.inp     # surface-to-surface 3d
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
+#   python FEM.py examples/contact_friction_3d.inp   # NTS 3d + friction
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
 #   python FEM.py examples/tie_3d.inp                # surface tie (3d)
 #   python FEM.py examples/coupling_2d.inp           # RBE2/RBE3 (2d)
@@ -62,6 +65,7 @@ from src_FEM.main.coupling_constraint import rotation_dofs, \
     coupling_preprocessing, dof_name
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.contact.penalty_contact_nts import contact_nts
+from src_FEM.contact.penalty_contact_mortar3d import contact_mortar3d
 from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
 from src_FEM.contact.friction import friction_commit, friction_step_length
 
@@ -174,6 +178,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 contact.fcont=np.zeros(nall)
                 if contact.type=='nts':
                     contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
+                elif contact.type=='mortar':
+                    contact_mortar3d(ndm,ndf,nnp,X1,u,contact,
+                                     contact.fcont,K)
                 else:
                     contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,
                                   contact.fcont,K)
