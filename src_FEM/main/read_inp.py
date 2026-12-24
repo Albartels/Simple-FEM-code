@@ -8,7 +8,7 @@
 #   (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-#    solveparameter,contactparameter,ties,couplings)
+#    solveparameter,contactparameter,ties,couplings,pretensions)
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -125,6 +125,18 @@
 #   can be used in *BOUNDARY and *CLOAD (moments).
 #   couplings: list of coupling definitions (empty list if none)
 #
+# Bolt pretension (see pretension.py):
+#   *PRE-TENSION SECTION, NAME=name, SURFACE=surface, NODE=node|nset
+#                               surface: element surface inside the bolt,
+#                               which cuts the shank completely (the mesh is
+#                               cut automatically)
+#                               node: pre-tension node, not part of the mesh
+#   *BOLT LOAD, TIGHTENING TIME=t                      (no Abaqus keyword)
+#                               name of the section, pretension force F_V
+#       t<=TIGHTENING TIME: the force is increased linearly to F_V,
+#       afterwards the section is locked (independent of the load curve)
+#   pretensions: list of pre-tension sections (empty list if none)
+#
 # coded by abartels
 ###############################################################################
 
@@ -132,6 +144,7 @@ import os
 import numpy as np
 
 from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
+from src_FEM.main.pretension import split_section, TOL
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -290,6 +303,7 @@ class Model():
         self.current_interaction=None
         self.ties=[]            # (name, slave, master, params, block, line)
         self.couplings=[]       # dict per *COUPLING (+ *KINEMATIC/...)
+        self.pretensions=[]     # dict per *PRE-TENSION SECTION
 
 
 def node_list(model,block,entries,line):
@@ -671,6 +685,47 @@ def read_model(blocks):
             c['dofs']=dofs if dofs else None
             c['dofblock']=b
 
+        elif kw=='PRE-TENSION SECTION':
+            for p in b.params:
+                if p not in ['NAME','SURFACE','NODE']:
+                    b.error('parameter %s not supported (supported: NAME, '
+                            'SURFACE, NODE)' %p)
+            if len(b.data)>0:
+                b.error('no data lines supported: the normal is computed '
+                        'from the surface')
+            name=require(b,'NAME')
+            if name.upper() in [p['name'].upper() for p in model.pretensions]:
+                b.error('pre-tension section %s is defined twice' %name)
+            node=node_list(model,b,[require(b,'NODE')],b.line)
+            if len(set(node))!=1:
+                b.error('NODE has to be exactly one node')
+            model.pretensions.append({'name':name,
+                'surface':require(b,'SURFACE').upper(),'node':node[0],
+                'force':None,'time':None,'block':b})
+
+        elif kw=='BOLT LOAD':
+            for p in b.params:
+                if p!='TIGHTENING TIME':
+                    b.error('parameter %s not supported (supported: '
+                            'TIGHTENING TIME)' %p)
+            time=to_float(b,require(b,'TIGHTENING TIME'),b.line)
+            if time<=0.0:
+                b.error('TIGHTENING TIME has to be positive')
+            for d,l in b.data:
+                if len(d)!=2:
+                    b.error('*BOLT LOAD needs: name of the pre-tension '
+                            'section, pretension force',l)
+                sec=[p for p in model.pretensions
+                     if p['name'].upper()==d[0].upper()]
+                if len(sec)==0:
+                    b.error('pre-tension section %s not defined' %d[0],l)
+                if sec[0]['force'] is not None:
+                    b.error('pre-tension section %s is loaded twice' %d[0],l)
+                sec[0]['force']=to_float(b,d[1],l)
+                sec[0]['time']=time
+                if sec[0]['force']<0.0:
+                    b.error('the pretension force has to be >= 0',l)
+
         else:
             b.error('keyword not supported')
 
@@ -726,6 +781,9 @@ def read_inp(filename):
     props=ELEMENT_TYPES[etype]
     ndm=props['ndm']; nen=props['nen']; nqp=props['nqp']; nst=props['nst']
     ndf=ndm
+
+    # pre-tension sections: cut the mesh (new nodes at the section)
+    pretensions=read_pretensions(model)
 
     # nodes: internal numbering 1..nnp in order of appearance
     node_id={n:ii+1 for ii,n in enumerate(model.node_order)}
@@ -795,6 +853,12 @@ def read_inp(filename):
                 continue    # ENCASTRE/PINNED: only existing dofs
             raise no_dof(n,dof)
         bc[(node_id[n],dof)]=value
+    # pre-tension nodes: only dof 1 (adjustment) is used
+    for p in pretensions:
+        p['node']=node_id[p['node']]
+        p['pairs']=[[node_id[na],node_id[nb]] for (na,nb) in p['pairs']]
+        for dof in range(2,ndf+1):
+            bc[(p['node'],dof)]=0.0
     drlt=np.array([[n,0,dof] for (n,dof) in bc],dtype=int).reshape(-1,3)
     drltLoad=np.array([bc[k] for k in bc],dtype=float)
 
@@ -823,6 +887,13 @@ def read_inp(filename):
     maxstep=model.maxstep if model.maxstep is not None \
         else int(round(stopTime/dt))
     solveparameter=[dt,stopTime,model.maxiter,maxstep,model.tol]
+    for p in pretensions:
+        # the full force has to be reached in an increment before locking
+        ninc=p['time']/dt
+        if round(ninc)<1 or abs(ninc-round(ninc))>TOL*ninc:
+            raise InputError('%s: the tightening time %g of pre-tension '
+                'section %s has to be a multiple of the time increment %g'
+                %(filename,p['time'],p['name'],dt))
 
     # load curve
     if len(model.amplitude_used)>1:
@@ -845,7 +916,33 @@ def read_inp(filename):
     return (name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
             material_number,material,
             drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
-            solveparameter,contactparameter,ties,couplings)
+            solveparameter,contactparameter,ties,couplings,pretensions)
+
+
+def read_pretensions(model):
+    # node numbers are still the labels of the input file
+    pretensions=[]
+    used={n for (etype,cn) in model.elements.values() for n in cn}
+    loaded={v[0] for v in model.boundary+model.cload}
+    nodes=set()
+    for c in model.pretensions:
+        b=c['block']
+        n=c['node']
+        if c['force'] is None:
+            b.error('no *BOLT LOAD for pre-tension section %s' %c['name'])
+        if n in used:
+            b.error('NODE %i must not belong to an element' %n)
+        if n in nodes:
+            b.error('NODE %i is used by two pre-tension sections' %n)
+        if n in loaded:
+            b.error('NODE %i: no *BOUNDARY or *CLOAD possible, use '
+                    '*BOLT LOAD' %n)
+        nodes.add(n)
+        (pairs,normal)=split_section(model,c,ELEMENT_FACES)
+        pretensions.append({'name':c['name'],'node':n,'pairs':pairs,
+                            'normal':normal,'force':c['force'],
+                            'time':c['time']})
+    return pretensions
 
 
 def read_couplings(model,node_id,ndm):
