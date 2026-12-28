@@ -28,6 +28,7 @@ import numpy as np
 
 from kgt_modell import (Parameter, HIER, kugeln, vollwelle, ebenen, flecken,
                         hex_steifigkeit, hex_volumen, _gradient, _S)
+from gehaeuse_netz import gehaeuse
 from verzahnung_netz import GRAD, waelzradius, kolbenweg, kolben, segmentwelle
 
 
@@ -56,6 +57,31 @@ class Verzahnung(Parameter):
     # Kontakt
     penalty: float = 5.0e6        # N/mm je Knoten
     eindringung: float = 0.001    # Startwert, schliesst den Kontakt
+    # Axiallager der Spindel: Steifigkeit je Lager in N/um, 0 = starr
+    axiallager_c: float = 0.0
+    # Kolbenfuehrung: 'baender' (starre Ringe, fuehrung_spiel) oder 'bohrung'
+    # (elastisches Gehaeuse, Kolben laeuft mit bohrung_spiel in der Bohrung)
+    fuehrung: str = 'baender'
+    bohrung_spiel: float = 0.062  # radial, groesstes Spiel H7/f7 bei 170 mm
+    wand: float = 11.0
+    gehaeuse_l: float = 392.0
+    gehaeuse_e: float = 169000.0  # GJS-500-7
+    gehaeuse_nu: float = 0.275
+    fenster_z: float = 78.0       # halbe Laenge der Oeffnung zum Segment
+    fenster_y: float = 60.0       # halbe Breite
+    kammer_x: float = 212.0       # Oberkante der Segmentkammer
+    bock_z: tuple = (122.5, 183.5)
+    y_rahmen: float = 156.0
+    # Kontakt Kolben/Bohrung je Knoten: N = k d^n. Etwa so steif wie die
+    # Gehaeusewand unter einem Knoten, steifere Werte lassen Newton flattern
+    k_bohrung: float = 1.0e6
+    n_bohrung: float = 1.0
+    inkremente: int = 1
+    el_gehaeuse: float = 14.0
+    w_gehaeuse: float = 12.0
+    n_wand: int = 2
+    n_kammer: int = 6
+    n_bock: int = 3
     # Netz
     x_schnitt: float = 32.0
     x_flach: float = 80.0
@@ -167,13 +193,46 @@ def baue(p):
                                                              0.0]),
                       e[rw[e] > rw[e].max()-1e-4]))
     X = np.vstack([X, Xf]+[q[2][None] for q in ringe])
+    m2 = dict(Eg=np.zeros((0, 8), dtype=int), spalt=np.zeros((0, 2), dtype=int),
+              rahmen=[], keil=[], lager=[])
+    if p.axiallager_c > 0:
+        # starre Endflaeche -> Lagerknoten -> Stab (k = E A/L) -> fester Punkt
+        for sz in (-1, 1):
+            q = len(X)
+            X = np.vstack([X, [[0, 0, sz*(p.lagermitte+5)],
+                               [0, 0, sz*(p.lagermitte+15)]]])
+            m2['lager'].append((q, q+1, enden[sz*X[enden, 2] > 0]))
+    if p.fuehrung == 'bohrung':
+        g = gehaeuse(p)
+        o = len(X)
+        X = np.vstack([X, g['X']])
+        m2['Eg'], m2['rahmen'] = g['E']+o, g['rahmen']+o
+        bo = g['bohrung']+o
+        # Spaltelemente: Kolbenmantel gegen Punkt der Bohrung, radial
+        from scipy.spatial import cKDTree
+        z0 = X[aussen, 2]
+        fi = np.abs(np.arctan2(X[aussen, 1], X[aussen, 0]))
+        imfenster = (np.abs(z0) < p.fenster_z) & (
+            np.abs(X[aussen, 1]) < p.fenster_y) & (fi < np.pi/2)
+        kn = aussen[~imfenster & (np.abs(z0) < p.gehaeuse_l/2)]
+        P = X[kn].copy()
+        P[:, :2] *= g['ri']/(p.kolben_d/2)
+        _, nb = cKDTree(X[bo]).query(P, 4)
+        o = len(X)
+        X = np.vstack([X, P])
+        m2['spalt'] = np.column_stack([np.arange(len(kn))+o, kn])
+        m2['spalt_knoten'] = [np.sort(bo[i]) for i in nb]
+        # Verdrehsicherung: Nut unten (x = -R), haelt y
+        m2['keil'] = aussen[(np.abs(X[aussen, 1]) < 9.0) & (X[aussen, 0] < 0)
+                            & (np.abs(za) < 72.0)]
+        assert len(m2['keil']) > 2
     e = welle[np.abs(X[welle, 1]-116.0) < tol]
     axial = int(e[np.argmin(rw[e])])
 
     # Last am Hebel: Kraft in z am Hebelende (x = achsabstand + hebel_l)
     M = p.kraft*waelzradius(p, phi)
     FH = M/p.hebel_l
-    return dict(p=p, X=X, Es=Es, Ek=Ek, Ew=Ew, federn=np.array(fe), ref=ref,
+    return dict(m2, p=p, X=X, Es=Es, Ek=Ek, Ew=Ew, federn=np.array(fe), ref=ref,
                 flecke=flecke, enden=enden, band=band, kg=kg, paare=paare,
                 ringe=ringe, axial=axial, moment=M, hebelkraft=FH,
                 band_ux=p.fuehrung_spiel*(X[band, 2]-p.stellung)/A,
@@ -183,14 +242,15 @@ def baue(p):
 
 def pruefe(m):
     X = m['X']
-    for E in (m['Es'], m['Ek'], m['Ew']):
-        assert hex_volumen(X[E]).min() > 0, 'Element mit negativem Volumen'
+    for E in (m['Es'], m['Ek'], m['Ew'], m['Eg']):
+        assert len(E) == 0 or hex_volumen(X[E]).min() > 0, 'Element mit negativem Volumen'
     # jeder Strukturknoten gehoert zu einem Element
     assert len(np.unique(np.concatenate([m[k].ravel() for k in
                                          ('Es', 'Ek', 'Ew')]))) == m['n3']
     return dict(knoten=len(X), hexaeder=sum(len(m[k]) for k in
-                                            ('Es', 'Ek', 'Ew')),
-                federn=len(m['federn']), kopplungen=len(m['ref'])+3,
+                                            ('Es', 'Ek', 'Ew', 'Eg')),
+                federn=len(m['federn']), kopplungen=len(m['ref'])+3+len(m['spalt'])
+                + len(m['lager']), spaltelemente=len(m['spalt']),
                 ndof=3*len(X)+3,
                 kontaktknoten=sum(len(q['slave']) for q in m['paare']))
 
@@ -213,8 +273,13 @@ def schreibe_inp(m, datei):
     for name, E, typ in (('SPINDEL', m['Es'], 'C3D8'),
                          ('KOLBEN', m['Ek'], 'C3D8'),
                          ('WELLE', m['Ew'], 'C3D8'),
+                         ('GEHAEUSE', m['Eg'], 'C3D8'),
                          ('KUGELN_1', m['federn'][:n], 'T3D2'),
-                         ('KUGELN_2', m['federn'][n:], 'T3D2')):
+                         ('KUGELN_2', m['federn'][n:], 'T3D2'),
+                         ('SPALT', m['spalt'], 'T3D2'),
+                         ('AXIALLAGER', [q[:2] for q in m['lager']], 'T3D2')):
+        if len(E) == 0:
+            continue
         z.append('*ELEMENT, TYPE=%s, ELSET=%s' % (typ, name))
         start[name] = nr
         for e in E:
@@ -225,6 +290,16 @@ def schreibe_inp(m, datei):
         liste(f)
         z += ['*COUPLING, CONSTRAINT NAME=K%i, REF NODE=%i, SURFACE=F%i'
               % (i+1, r+1, i+1), '*DISTRIBUTING', '1, 3']
+    for i, (e, f) in enumerate(zip(m['spalt'], m.get('spalt_knoten', []))):
+        z.append('*SURFACE, NAME=B%i, TYPE=NODE' % (i+1))
+        liste(f)
+        z += ['*COUPLING, CONSTRAINT NAME=KB%i, REF NODE=%i, SURFACE=B%i'
+              % (i+1, e[0]+1, i+1), '*DISTRIBUTING', '1, 3']
+    for i, (a, b, kn) in enumerate(m['lager']):
+        z.append('*SURFACE, NAME=ENDE%i, TYPE=NODE' % (i+1))
+        liste(kn)
+        z += ['*COUPLING, CONSTRAINT NAME=AX%i, REF NODE=%i, SURFACE=ENDE%i'
+              % (i+1, a+1, i+1), '*KINEMATIC', '3, 3']
     for name, r, _, kn in m['ringe']:
         z.append('*SURFACE, NAME=%s_RING, TYPE=NODE' % name)
         liste(kn)
@@ -248,8 +323,27 @@ def schreibe_inp(m, datei):
     z += ['*SOLID SECTION, ELSET=%s, MATERIAL=%s' % s for s in
           (('SPINDEL', 'STAHL'), ('KOLBEN', 'STAHL'), ('WELLE', 'STAHL'),
            ('KUGELN_1', 'KUGEL'), ('KUGELN_2', 'KUGEL'))]
-    z += ['*BOUNDARY', 'LAGER, 1, 3', 'FUEHRUNG, 2, 2']
-    if p.fuehrung_spiel == 0:
+    if len(m['Eg']):
+        z += ['*MATERIAL, NAME=GJS', '*ELASTIC', '%g, %g'
+              % (p.gehaeuse_e, p.gehaeuse_nu), '*MATERIAL, NAME=SPALT',
+              '*HERTZ', '%g, %g, %g' % (-p.bohrung_spiel, p.k_bohrung,
+                                        p.n_bohrung),
+              '*SOLID SECTION, ELSET=GEHAEUSE, MATERIAL=GJS',
+              '*SOLID SECTION, ELSET=SPALT, MATERIAL=SPALT']
+    if m['lager']:
+        z += ['*SOLID SECTION, ELSET=AXIALLAGER, MATERIAL=STAHL',
+              '%.9g' % (p.axiallager_c*1e3*10.0/p.e_modul)]
+    z += ['*BOUNDARY', 'LAGER, 1, 2' if m['lager'] else 'LAGER, 1, 3']
+    for a, b, _ in m['lager']:
+        z += ['%i, 1, 2' % (a+1), '%i, 1, 3' % (b+1)]
+    if len(m['Eg']):
+        z += ['%i, 1, 3' % (k+1) for k in m['rahmen']]
+        z += ['%i, 2, 2' % (k+1) for k in m['keil']]
+    else:
+        z.append('FUEHRUNG, 2, 2')
+    if len(m['Eg']):
+        pass
+    elif p.fuehrung_spiel == 0:
         z.append('FUEHRUNG, 1, 1')
     else:
         z += ['%i, 1, 1, %.9g' % (k+1, w)
@@ -257,8 +351,9 @@ def schreibe_inp(m, datei):
     rp = {q[0]: q[1]+1 for q in m['ringe']}
     z += ['%i, 1, 3' % rp['LAGER_A'], '%i, 1, 3' % rp['LAGER_B'],
           '%i, 2, 2' % rp['HEBEL'], '%i, 2, 2' % (m['axial']+1)]
-    z += ['*STEP, INC=1', '*STATIC', '1.0, 1.0', '*SOLVER CONTROLS',
-          '40, 1e-2', '*CLOAD', '%i, 3, %.10g' % (rp['HEBEL'],
+    z += ['*STEP, INC=%i' % p.inkremente, '*STATIC',
+          '%.9g, 1.0' % (1.0/p.inkremente), '*SOLVER CONTROLS',
+          '60, 1e-2', '*CLOAD', '%i, 3, %.10g' % (rp['HEBEL'],
                                                   m['hebelkraft']),
           '%i, 5, %.10g' % (rp['HEBEL'], -m['moment']), '*END STEP']
     os.makedirs(os.path.dirname(os.path.abspath(datei)), exist_ok=True)
@@ -306,11 +401,16 @@ def schnelle_assemblierung(m):
     # linear-elastisch: Ke wird einmal fuer alle berechnet. Federn rechnet
     # weiter das Element des Codes.
     from src_FEM.element.element_spring import element_spring
+    from src_FEM.element.element_truss import element_truss
     from src_FEM.main.sparse_matrix import SparseAssembler, add_to_matrix
     import scipy.sparse as sp
     p, X = m['p'], m['X']
-    E = np.vstack([m['Es'], m['Ek'], m['Ew']])
-    K = hex_steifigkeit(X[E], p.e_modul, p.nu)
+    ns = sum(len(m[k]) for k in ('Es', 'Ek', 'Ew'))
+    E = np.vstack([m['Es'], m['Ek'], m['Ew'], m['Eg']])
+    K = hex_steifigkeit(X[E[:ns]], p.e_modul, p.nu)
+    if len(m['Eg']):
+        K = np.concatenate([K, hex_steifigkeit(X[m['Eg']], p.gehaeuse_e,
+                                               p.gehaeuse_nu)])
     g = (3*E[:, :, None]+np.arange(3)).reshape(len(E), 24)
     dV = np.array([_gradient(X[E], v)[1] for v in _S/np.sqrt(3)]).T
     klein = {}
@@ -329,14 +429,19 @@ def schnelle_assemblierung(m):
         for e in range(len(E), nel):
             el = elements[e]
             gd = np.reshape(el.edof, 6, order='F')
-            r = element_spring(e, ndm, ndf, el.nen, el.nqp, el.nst, el.mat,
-                               b_vec, el.Xe, u[np.array(el.edof), 0],
-                               el.statVar, el.statVar0)
+            routine = element_spring if el.mat.Element_type == 4 \
+                else element_truss
+            r = routine(e, ndm, ndf, el.nen, el.nqp, el.nst, el.mat,
+                        b_vec, el.Xe, u[np.array(el.edof), 0],
+                        el.statVar, el.statVar0)
             fint[gd] += r[2]
             add_to_matrix(KK, gd, r[3])
         # Spannungen fuer die .vtu-Ausgabe
-        s = spannung(X, E, u[:3*len(X), 0].reshape(-1, 3), p.e_modul, p.nu,
-                     gauss=True)
+        U = u[:3*len(X), 0].reshape(-1, 3)
+        s = spannung(X, E[:ns], U, p.e_modul, p.nu, gauss=True)
+        if len(m['Eg']):
+            s = np.concatenate([s, spannung(X, m['Eg'], U, p.gehaeuse_e,
+                                            p.gehaeuse_nu, gauss=True)])
         s = np.einsum('egi,eg->ei', s, dV)/dV.sum(1)[:, None]
         for e in range(len(E)):
             elements[e].statVar[:9] = s[e, [0, 3, 5, 3, 1, 4, 5, 4, 2]]
@@ -369,9 +474,13 @@ def werte_aus(m, u, erg):
     mz = -(X[A, 0]*Fk[:, 1]-X[A, 1]*Fk[:, 0]).sum()
     U = {}
     for name, E in (('spindel', m['Es']), ('kolben', m['Ek']),
-                    ('segmentwelle', m['Ew'])):
+                    ('segmentwelle', m['Ew']), ('gehaeuse', m['Eg'])):
+        if len(E) == 0:
+            continue
         ue = u[E].reshape(len(E), 24)
-        K = hex_steifigkeit(X[E], p.e_modul, p.nu)
+        K = hex_steifigkeit(X[E], *((p.gehaeuse_e, p.gehaeuse_nu)
+                                    if name == 'gehaeuse' else
+                                    (p.e_modul, p.nu)))
         U[name] = float(0.5*np.einsum('ei,eij,ej->', ue, K, ue))/1e3
     U['kugeln'] = float(0.4*p.hertz_k*np.sum(d**2.5-p.delta_0**2.5))/1e3
     zaehne, fc = [], np.zeros(3)
@@ -404,8 +513,40 @@ def werte_aus(m, u, erg):
     from src_FEM.main.coupling_constraint import global_dof
     th = erg['u'][global_dof(rp['HEBEL']+1, 5, ndf, erg['rotdofs'])]
     W = (m['hebelkraft']*u[rp['HEBEL'], 2]-m['moment']*th)/1e3
-    W += float(R[3*band]@m['band_ux'])/1e3
-    innen = 2*(U['spindel']+U['kolben']+U['segmentwelle']) \
+    if not len(m['Eg']):
+        W += float(R[3*band]@m['band_ux'])/1e3
+    fuehrung = [float(R[3*band[v*zb > 0]].sum())/1e3 for v in (-1, 1)]
+    zusatz = {}
+    ax = [p.axiallager_c*1e3*float(-u[a, 2]) for a, b, _ in m['lager']]
+    if ax:
+        U['axiallager'] = sum(q*q for q in ax)/2/(p.axiallager_c*1e3)/1e3
+        zusatz['axiallager_kN'] = [q/1e3 for q in ax]
+    if len(m['spalt']):
+        G, Kn = m['spalt'].T
+        n_ = X[Kn]-X[G]                              # zeigt nach innen
+        n_ /= np.linalg.norm(n_, axis=1)[:, None]
+        dr = -np.sum(n_*(u[Kn]-u[G]), axis=1)
+        N = p.k_bohrung*np.maximum(dr-p.bohrung_spiel, 0)**p.n_bohrung
+        arbeit_k += float(np.sum(N*dr))/1e3
+        FF = N[:, None]*n_/1e3                       # Kraft auf den Kolben
+        zz = X[Kn, 2]-p.stellung
+        fuehrung = [FF[v*zz > 0].sum(0)[:2].tolist() for v in (-1, 1)]
+        zusatz.update(
+            bohrung=dict(z=zz.tolist(), phi=np.degrees(np.arctan2(
+                X[Kn, 1], X[Kn, 0])).tolist(), N=N.tolist()),
+            gehaeuse_u_max=float(np.linalg.norm(u[np.unique(m['Eg'])],
+                                                axis=1).max()),
+            bohrung_u_max=float(np.linalg.norm(u[G], axis=1).max()),
+            keil_kN=float(R[3*np.array(m['keil'])+1].sum())/1e3)
+    ma = np.unique(m['Ek'])
+    ma = ma[np.abs(np.hypot(X[ma, 0], X[ma, 1])-p.kolben_d/2) < 1e-6]
+    zusatz['kolben_axial_mm'] = float(-u[ma, 2].mean())
+    # Neigung und Querlage des Kolbens aus der Bohrung (Ausgleichsgerade)
+    bz = X[ma, 2]-p.stellung
+    zusatz['kolben_neigung_mrad'] = [float(1e3*np.polyfit(bz, u[ma, i], 1)[0])
+                                     for i in (0, 1)]
+    innen = 2*sum(U.get(q, 0.0) for q in ('spindel', 'kolben', 'segmentwelle',
+                                          'gehaeuse', 'axiallager')) \
         + float(np.sum(Q*rel))/1e3+arbeit_k
     ges = max(np.linalg.norm(fc), 1e-9)
     y_kontakt = sum(float(np.sum(np.linalg.norm(
@@ -431,7 +572,7 @@ def werte_aus(m, u, erg):
         segmentmoment_kNm=m['moment']/1e6, hebelkraft_kN=m['hebelkraft']/1e3,
         Q_max_kN=Q.max()/1e3, kugel_max=int(Q[:n].argmax())+1,
         Q_max_gegenflanke_kN=Q[n:].max()/1e3,
-        fuehrung_kN=[float(R[3*band[v*zb > 0]].sum())/1e3 for v in (-1, 1)],
+        fuehrung_kN=fuehrung, **zusatz,
         lager_A_kN=kr('LAGER_A'), lager_B_kN=kr('LAGER_B'),
         hebel_verdrehung_Grad=float(-th/GRAD), zahnfuss=s, energie_J=U,
         kraft_mal_weg_J=W, energiebilanz_J=innen)
@@ -440,7 +581,7 @@ def werte_aus(m, u, erg):
 def drucke(e):
     print('\nErgebnis')
     for k, v in e.items():
-        if k not in ('Q1', 'Q2', 'parameter', 'modell'):
+        if k not in ('Q1', 'Q2', 'parameter', 'modell', 'bohrung'):
             print('  %-24s %s' % (k, v))
 
 
@@ -452,7 +593,7 @@ def main():
                    help='Hexaeder nur einmal berechnen (linear-elastisch)')
     a.add_argument('--ordner', default=os.path.join(HIER, 'ergebnisse'))
     std = asdict(Verzahnung())
-    for k in ('stellung', 'lastfall', 'y_kolben'):
+    for k in ('stellung', 'lastfall', 'y_kolben', 'bock_z'):
         std.pop(k)
     for k, v in std.items():
         a.add_argument('--'+k, type=type(v), help='Standard: %s' % v)
@@ -465,6 +606,10 @@ def main():
     name = 'verzahnung_%g_%s' % (p.lenkwinkel, a['netz'])
     if p.fuehrung_spiel:
         name += '_spiel%g' % p.fuehrung_spiel
+    if p.fuehrung == 'bohrung':
+        name += '_gehaeuse%g' % p.bohrung_spiel
+    if p.axiallager_c:
+        name += '_lager%g' % p.axiallager_c
     inp = os.path.join(a['ordner'], name+'.inp')
     schreibe_inp(m, inp)
     for k, v in info.items():

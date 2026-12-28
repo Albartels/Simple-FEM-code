@@ -272,3 +272,67 @@ Lastrampe bis zum stationären Zustand. Kein Teil des Simple-FEM-code wird benut
 
 - Unter Last steigt der Druckwinkel von 45° auf 47 bis 55°, weil Kugel und Rille fast gleich gekrümmt sind. Die Federn
   im FE-Modell halten 45° fest und überschätzen die höchste Kugelkraft dadurch um etwa 8 bis 12 %.
+
+# Teil 4: Axiallager und elastisches Gehäuse
+
+```
+python kgt/kgt_verzahnung.py --axiallager_c 2500 --rechnen --schnell                      # nur Axiallager, rund 1 min
+python kgt/kgt_verzahnung.py --axiallager_c 2500 --fuehrung bohrung --rechnen --schnell   # mit Gehäuse, rund 10 min
+python kgt/kgt_gehaeuse_bilder.py                                                         # Bilder (0° und 45° nötig)
+```
+
+## Schritt 1: Axiallager als Federn
+
+Je Spindelende ein Stabelement mit c = EA/L zwischen Stirnfläche und Festpunkt.
+
+**Annahme: c = 2500 N/µm je Lager.** Es liegt kein Datenblatt für das wirkliche Lager vor. Bezug ist ein
+Nadel-Axial-Zylinderrollenlager der Größe 35 × 85 mm (INA ZARN3585-TV: 3500 N/µm, C0a 265 kN). Abgemindert, weil die
+Betriebslast die Vorspannung von rund 27 kN übersteigt und Mutter und Sitz mitfedern.
+
+| c je Lager [N/µm] | Kolbenweg bei 166 kN [mm] | Steifigkeit [N/µm] | Energie der Lager [J] |
+|---|---|---|---|
+| starr | 0,167 | 990 | 0 |
+| 3500 | 0,191 | 869 | 2,0 |
+| **2500** | **0,201** | **827** | **2,8** |
+| 1500 | 0,223 | 745 | 4,6 |
+
+Lagerkräfte: 86 und 80 kN in der Mitte, 71 und 95 kN bei 45°. Die Kugelkräfte ändern sich durch die Lager nicht.
+
+## Schritt 2: Gehäuse
+
+`gehaeuse_netz.py`: Rohr mit 11 mm Wand, Fenster und Kammer für die Segmentwelle, zwei Böcke zum Rahmen (dort fest),
+C3D8, E = 169 GPa, ν = 0,275. Zwischen Kolben und Bohrung sitzen radiale Druckfedern mit Spiel (`*HERTZ` mit
+delta_0 = −Spiel, k = 10⁶ N/mm je Knoten). Eine Passfeder hält den Kolben gegen Verdrehen.
+
+![Gehäuse](bilder/bild12_gehaeuse.png)
+
+## Schritt 3: Ergebnis
+
+| 166 kN, c = 2500 N/µm | Starre Bänder 0° | Gehäuse 0° | Starre Bänder 45° | Gehäuse 45° |
+|---|---|---|---|---|
+| Höchste Kugelkraft [kN] | 4,85 | **6,53** | 4,41 | **5,26** |
+| Statische Sicherheit S₀ der Kugeln (Ziel 1,5) | 1,42 | **1,05** | 1,56 | **1,31** |
+| Kolbenweg axial [mm] | 0,201 | 0,203 | 0,199 | 0,201 |
+| Kippen des Kolbens [mrad] | 0,01 | 0,73 | 0 | 1,10 |
+| Größte Verschiebung des Gehäuses [mm] | – | 0,17 | – | 0,22 |
+| Energie im Gehäuse [J] | – | 2,3 | – | 4,4 |
+
+![Kräfte](bilder/bild13_gehaeuse_kraefte.png)
+
+- Der Kolben trägt fast nur an einem Ende. Er kippt durch das Spiel und das nachgebende Gehäuse.
+- Spiel 0,022 statt 0,062 mm (0°): höchste Kugelkraft 5,85 kN, Kippen 0,41 mrad.
+- Das MBS mit starrer Bohrung ergab nur 4,0 bis 4,3 kN. Dort fehlen die Nachgiebigkeit von Gehäuse und Kolben, und der
+  Druckwinkel ist frei (8 bis 12 % weniger).
+
+## Schritt 4: Absicherung
+
+- Kraft mal Weg und Energiebilanz stimmen auf 4·10⁻⁸ überein.
+- Kontaktsteifigkeit der Bohrung von 10⁶ bis 10⁷ N/mm je Knoten: Kugelkraft ändert sich um unter 2 % (kleines Modell).
+  Der Wert 10⁷ erfüllt dabei die Newton-Schranke nicht mehr.
+
+## Grenzen
+
+- Das Gehäuse trägt nur den Kolben. Axial- und Radiallager stützen sich noch am starren Festpunkt ab.
+- Die Pressung an der Kolbenkante ist mit diesem Netz nicht auswertbar.
+- Der Nachweis der Gehäusefestigkeit ist nicht enthalten. Das Gehäuse ist kein Konstruktionsstand für den Guss.
+- Ein Netz, eine Lastrichtung.
