@@ -240,3 +240,35 @@ Linienlast w(y) aus dem FE-Modell, Pressung nach Hertz (Zylinder gegen Ebene): `
 ## Grenzen
 
 Wie Teil 1, dazu: starre Radiallager, Zahnform ohne Korrekturen.
+
+# Teil 3: Gegenprobe der Kugelkräfte mit einem Mehrkörpermodell (MBS)
+
+```
+python kgt/kgt_mbs.py --lastfall zahn --stellung 49 --spiel 0.1
+python kgt/kgt_mbs_vergleich.py          # Vergleich und Bilder, rund 3 min
+```
+
+**Modell:** 67 Kugeln als eigene Körper mit je zwei Kontakten zur Spindel- und Kolbenrille, Kolben starr
+(6 Freiheitsgrade), Spindel als elastischer Balken, Führungsbänder als Anschlag mit Spiel. Zeitintegration mit
+Lastrampe bis zum stationären Zustand. Kein Teil des Simple-FEM-code wird benutzt.
+
+![Vergleich](bilder/bild10_mbs_vergleich.png)
+
+| Höchste Kugelkraft [kN] | FE glattes Rohr | MBS, 45° fest | MBS, Druckwinkel frei | FE verzahnt |
+|---|---|---|---|---|
+| Mitte, ohne Kippmoment | 4,39 | 4,41 | 3,98 | |
+| Mitte, Zahnkraft | 4,34 | 4,41 | 3,98 | 4,86 |
+| Mitte, Zahnkraft, Spiel 0,1 mm | 5,13 | 4,93 | 4,56 | 6,07 |
+| Hubende, Zahnkraft | 4,50 | 4,65 | 4,20 | 4,46 |
+| Hubende, Zahnkraft, Spiel 0,1 mm | 5,32 | 5,14 | 4,60 | 4,96 |
+
+- Mit gleichem Druckwinkel weicht die höchste Kugelkraft höchstens 4 % ab, einzelne Kugeln im Mittel um 80 bis 110 N
+  und höchstens um 0,6 kN.
+- Die Hertz-Konstante ergibt sich unabhängig zu 335 400 (FE: 335 000).
+- Der höhere Wert bei verzahntem Kolben in der Mitte kommt aus der Nachgiebigkeit über der Zahnlücke. Ein starrer
+  Kolben kann ihn nicht zeigen, er ist also durch das MBS **nicht** bestätigt.
+
+![Dynamik](bilder/bild11_mbs_dynamik.png)
+
+- Unter Last steigt der Druckwinkel von 45° auf 47 bis 55°, weil Kugel und Rille fast gleich gekrümmt sind. Die Federn
+  im FE-Modell halten 45° fest und überschätzen die höchste Kugelkraft dadurch um etwa 8 bis 12 %.
