@@ -139,6 +139,8 @@ A `T3D2` element with the material law `*HERTZ` is a nonlinear spring (`src_FEM/
 - Open springs get a small stiffness in the tangent only, which does not change the converged solution. Models which are only held by springs need more iterations if springs open or close (`*SOLVER CONTROLS`, e.g. 30).
 - Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses).
 
+A complete ball screw model (spindle, piston, 67 balls) with mesh generator, checks and evaluation is provided in `kgt/` (see `kgt/README.md`, in German).
+
 ### Penalty contact
 Penalty contact, frictionless or with Coulomb friction (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).
 
