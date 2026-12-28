@@ -3,7 +3,12 @@
 FE-Modell des Kugelgewindetriebs (17-mm-Variante) für den Simple-FEM-code: Spindel und Kolben aus `C3D8`,
 je Kugel zwei gekreuzte Federn (`T3D2` + `*HERTZ`), Anbindung über verteilte Kopplungen (RBE3).
 
-Stand: Der Kolben ist noch ein **glattes Rohr ohne Verzahnung**. Entwurfsrechnung, kein Festigkeitsnachweis.
+Es gibt zwei Modelle:
+
+1. `kgt_modell.py`: nur der KGT, Kolben als **glattes Rohr**, Zahnkraft vorgegeben (Schritte 1 bis 7)
+2. `kgt_verzahnung.py`: Gesamtmodell mit **Kolbenverzahnung, Zahnkontakt und Segmentwelle** (Teil 2)
+
+Beides sind Entwurfsrechnungen, kein Festigkeitsnachweis.
 
 ```
 python kgt/kgt_modell.py --lastfall axial --rechnen     # .inp schreiben, mit FEM.py rechnen, auswerten
@@ -115,4 +120,93 @@ Einzelne Kugeln weichen zwischen grob und mittel um bis zu 0,3 kN ab. Für Spann
 ## Grenzen
 
 Statisch, linear-elastische Bauteile, ohne Reibung, Steigungsfehler, Kugelrückführung und Lagernachgiebigkeit.
-Ohne Zahnlücken ist der Kolben zu steif. Führungsbänder sind starr.
+Ohne Zahnlücken ist der Kolben zu steif (siehe Teil 2). Führungsbänder sind starr.
+
+# Teil 2: Gesamtmodell mit Verzahnung und Segmentwelle
+
+```
+python kgt/kgt_verzahnung.py --rechnen                    # Mittenstellung, Elementschleife von FEM.py
+python kgt/kgt_verzahnung.py --rechnen --lenkwinkel 45
+python kgt/kgt_verzahnung.py --rechnen --fuehrung_spiel 0.1
+python kgt/kgt_verzahnung.py --rechnen --schnell --netz fein
+python kgt/kgt_verzahnung_bilder.py
+```
+
+`--schnell` berechnet die linear-elastischen Hexaeder nur einmal. `FEM.py` und die Elemente bleiben unverändert,
+das Ergebnis ist gleich (Unterschied je Kugel unter 1e-7 N).
+
+| Netz | Freiheitsgrade | FEM.py normal | mit `--schnell` |
+|---|---|---|---|
+| grob | 54 147 | 11 min | 1 bis 2 min |
+| fein | 102 807 | nicht gerechnet | 7 min |
+
+## Schritt 1: Geometrie und Netz
+
+![Gesamtmodell](bilder/bild4_gesamtmodell.png)
+
+- Verzahnungsgesetz und Maße aus der Auslegung (17-mm-Variante): i = 22,8 bis 23,5, Modul 12, α = 19°, 3 Zähne
+- Kolbenflanken eben, Segmentflanke als deren Einhüllende, Fußausrundungen auf beiden Seiten
+- Wellendurchmesser 85 mm, Hals 77 mm, Zahnbreite 115 mm
+- Ein Knoten der Segmentflanke liegt immer genau am Kontaktpunkt des Lenkwinkels. Sonst entstünde durch die
+  Facetten ein Spalt von einigen hundertstel Millimetern.
+- Vereinfacht: ohne Konus (1,5°), Kopfrücknahme, Verdreh- und Führungsnuten, Kerbverzahnung. Der Kolben ist oben
+  bei x = 80 mm abgeflacht, damit die Hexaeder nicht entarten.
+
+**Weiter an Schritt 2:** 14 256 Hexaeder (grob), Flanken als Kontaktflächen
+
+## Schritt 2: Kontakt
+
+- Node-to-Surface-Kontakt des Codes, Segmentflanke = Slave, Kolbenflanke = Master, ein Kontaktpaar je Zahn
+- Penalty 5e6 N/mm je Knoten (Eindringung 5 µm), reibungsfrei
+- Startwerte: 1 µm Eindringung und 1 µm Federvorspannung, sonst wäre die erste Iteration singulär
+
+**Weiter an Schritt 3:** geschlossener Kraftfluss vom Hebel bis zum Axiallager
+
+## Schritt 3: Lagerung und Last
+
+- Last am Lenkstockhebel (y = -150 mm): Moment F·r = 10,24 kNm (0°) bzw. 10,55 kNm (45°) und die zugehörige
+  Hebelkraft bei 220 mm Hebellänge. Richtung der Hebelkraft (gleichsinnig zur Zahnkraft) ist angenommen.
+- Radiallager bei y = ±80,5 mm als starre Ringe, Drehung frei
+- Spindel, Führungsbänder und Federn wie in Teil 1
+
+## Schritt 4: Ergebnis
+
+![Spannung](bilder/bild5_spannung.png)
+
+![Kugeln](bilder/bild6_kugeln_verzahnung.png)
+
+| Netz grob | 0° | 45° | Soll |
+|---|---|---|---|
+| Zahnkraft axial / radial | 166,0 / 57,2 kN | 166,0 / 57,3 kN | 166 / 57,2 kN |
+| Höchste Kugelkraft | 4,86 kN | 4,46 kN | glattes Rohr 4,34 / 4,49 kN |
+| dito, Führungsspiel 0,1 mm | 6,07 kN | 4,96 kN | glattes Rohr 5,13 / 5,32 kN |
+| Führungskräfte | 70 / 13 kN | 77 / 20 kN | |
+| Radiallager Hebelseite / Gegenseite | 159 / 62 kN | 163 / 60 kN | |
+
+In der Mittenstellung liegt die am höchsten belastete Kugel (Nr. 7) im ersten Gang nahe der äußeren Zahnlücke.
+
+## Schritt 5: Lastverteilung über der Zahnbreite und Energie
+
+![Breite und Energie](bilder/bild7_breite_energie.png)
+
+- Die Last ist auf der Hebelseite 1,9-mal so hoch wie im Mittel. Ohne Hebelkraft ändert sich das kaum (1,94),
+  sie ist also nicht die Ursache. Naheliegend ist die Verdrehung der Welle, die nur auf der Hebelseite gehalten wird.
+- Die Auslegung rechnet mit einem Faktor von 1,1.
+- Elastische Energie: 38,6 J (0°) und 38,5 J (45°), davon 22 bis 24 J in der Segmentwelle
+
+## Schritt 6: Absicherung
+
+| | 0° grob | 0° fein | 45° grob | 45° fein |
+|---|---|---|---|---|
+| Höchste Kugelkraft [kN] | 4,86 | 4,89 | 4,46 | 4,46 |
+| Zug im Zahnfuß Kolben [MPa] | 277 | 348 | 133 | 145 |
+| Zug im Zahnfuß Segment [MPa] | 300 | 351 | 190 | 236 |
+
+- Kugelkräfte und Lastverteilung sind netzunabhängig genug. **Die Zahnfußspannungen sind es nicht**, sie steigen mit
+  feinerem Netz noch an.
+- Gleichgewicht und Energiebilanz sind erfüllt (relativ 1e-8).
+- Die Flankenpressung lässt sich aus diesem Netz nicht ablesen: Die Hertzsche Kontaktbreite ist kleiner als ein Element.
+
+## Grenzen
+
+Wie Teil 1, dazu: starre Radiallager, nur zwei Lenkwinkel gerechnet, Zahnform ohne Korrekturen.
