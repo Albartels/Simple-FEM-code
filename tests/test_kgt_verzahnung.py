@@ -117,3 +117,16 @@ def test_schnelle_assemblierung(tmp_path):
     assert np.allclose(a[0], b[0], rtol=0, atol=1e-9*np.abs(a[0]).max())
     assert abs(a[1]-b[1]).max() < 1e-9*abs(a[1]).max()
     assert np.allclose(a[2], b[2], rtol=0, atol=1e-9*np.abs(a[2]).max())
+
+
+def test_hertz_und_kontaktlinie():
+    pytest.importorskip('matplotlib')
+    from kgt_tragbild import hertz, kontaktlinie
+    p = Verzahnung()
+    p0, a = hertz(1.5, 20.0, p)
+    # Kraftgleichgewicht der Hertzschen Halbellipse
+    assert np.pi/2*p0*a == pytest.approx(1500.0)
+    # Mittenstellung: rho = r sin(alpha) + Abstand der Flanke
+    R, t, rho = kontaktlinie(p, 0, 0.0)
+    assert (R, t, rho) == pytest.approx((66.4, 7.3, 31.8), abs=0.1)
+    assert kontaktlinie(p, 1, 45*GRAD) is None

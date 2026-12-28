@@ -206,7 +206,37 @@ In der Mittenstellung liegt die am höchsten belastete Kugel (Nr. 7) im ersten G
   feinerem Netz noch an.
 - Gleichgewicht und Energiebilanz sind erfüllt (relativ 1e-8).
 - Die Flankenpressung lässt sich aus diesem Netz nicht ablesen: Die Hertzsche Kontaktbreite ist kleiner als ein Element.
+  Sie wird deshalb in Schritt 7 aus der Linienlast berechnet.
+
+## Schritt 7: Tragbilder und Flankenpressung
+
+```
+for w in -45 -37.5 -30 -26 -22.5 -19 -15 -7.5 0 7.5 10 12.5 15 22.5 30 37.5 45; do
+  python kgt/kgt_verzahnung.py --lenkwinkel=$w --rechnen --schnell --ordner ergebnisse_winkel
+done
+python kgt/kgt_verzahnung.py --lenkwinkel 45 --netz fein --rechnen --schnell
+python kgt/kgt_tragbild.py ergebnisse_winkel kgt/ergebnisse/verzahnung_45_fein.json
+```
+
+Linienlast w(y) aus dem FE-Modell, Pressung nach Hertz (Zylinder gegen Ebene): `p0 = sqrt(w E* / (pi rho))`.
+
+![Tragbilder](bilder/bild8_tragbild.png)
+
+![Pressung bei 45 Grad](bilder/bild9_pressung_45.png)
+
+| Lenkwinkel | Tragende Zähne (Anteil) | Höchste Pressung |
+|---|---|---|
+| 0° | Zahn 2 | 1819 MPa |
+| 12,5° | Zahn 2 (87 %), Zahn 1 (13 %) | **2540 MPa** |
+| 15° | Zahn 1 und 2 (je rund 50 %) | 2309 MPa |
+| 45° | Zahn 1 | 2218 MPa (Netz fein: 2213 MPa) |
+
+- Zulässig sind laut Auslegung 2400 MPa. Bei 12,5° sind es 6 % mehr.
+- Bei 22,5° ergeben sich an Zahn 2 rechnerisch 3439 MPa, 0,7 mm unter dem Kolbenzahnkopf. Dort ist in der Auslegung
+  eine Kopfrücknahme vorgesehen, die im Modell fehlt.
+- Kontakt an Zahnkanten (z. B. Zahn 1 bei 12,5°) ist mit Hertz nicht bewertbar und nur als Kraft enthalten.
+- Gerechnet ist eine Lastrichtung.
 
 ## Grenzen
 
-Wie Teil 1, dazu: starre Radiallager, nur zwei Lenkwinkel gerechnet, Zahnform ohne Korrekturen.
+Wie Teil 1, dazu: starre Radiallager, Zahnform ohne Korrekturen.
