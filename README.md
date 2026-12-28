@@ -69,7 +69,8 @@ Supported keywords:
 | `*ELSET, ELSET=name [, GENERATE]` | elements / element sets, or start, end, increment |
 | `*MATERIAL, NAME=name` | |
 | `*ELASTIC` | E [, nu] |
-| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements) |
+| `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
+| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements, not for `*HERTZ`) |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n]` | (n: maximum number of increments) |
 | `*STATIC` | time increment, total time |
@@ -89,6 +90,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `truss_1d.inp` | 1D truss, clamped on one side, force at the other end |
 | `truss_3d.inp` | 3D truss: tripod of `T3D2` elements with a force at the top (analytical solution in the file header) |
 | `reinforced_block_3d.inp` | combined element types: block (`C3D8`) with four reinforcement bars (`T3D2`) under tension (analytical solution in the file header) |
+| `ball_springs_3d.inp` | two blocks connected by two preloaded balls (contact angle 45 degrees), modelled as springs with a Hertz force law |
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
@@ -118,6 +120,24 @@ Truss elements (`T3D2`, `src_FEM/element/element_truss.py`) and hexahedrons (`C3
 - `*DLOAD` acts on all elements of the model, also if only a part of them is given (warning).
 
 The difficulties and the next steps for further element types are described in `docs/mixed_element_types.md`.
+
+### Springs with a Hertz force law (balls)
+A `T3D2` element with the material law `*HERTZ` is a nonlinear spring (`src_FEM/element/element_spring.py`, `src_FEM/element/hertz_material.py`), e.g. the replacement of a ball in a ball screw:
+
+```
+*ELEMENT, TYPE=T3D2, ELSET=BALLS
+101, 51, 52
+*MATERIAL, NAME=BALL
+*HERTZ
+0.002, 1.0e6
+*SOLID SECTION, ELSET=BALLS, MATERIAL=BALL
+```
+
+- Force law: `F = k (delta + delta_0)^n` for `delta + delta_0 > 0`, otherwise `F = 0` (no tension). `delta` is the approach of the two nodes and is calculated by the element. `delta_0 > 0` is a preload (oversize), `delta_0 < 0` a clearance; it acts completely from the first increment on. The exponent `n` is optional (default 1.5: Hertz, 1: linear). `k` has the unit force/length^n and contains both contacts of the ball.
+- The two nodes define the direction (contact angle), which stays constant (small displacements and rotations). Four-point contact: two crossed springs per ball.
+- The spring nodes should be connected to an area of the raceway by a distributing coupling (`*COUPLING`, `*DISTRIBUTING` with dofs 1-3); a force on a single node of the raceway gives a mesh dependent deformation.
+- Open springs get a small stiffness in the tangent only, which does not change the converged solution. Models which are only held by springs need more iterations if springs open or close (`*SOLVER CONTROLS`, e.g. 30).
+- Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses).
 
 ### Penalty contact
 Penalty contact, frictionless or with Coulomb friction (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).

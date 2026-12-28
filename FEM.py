@@ -20,6 +20,7 @@
 #   python FEM.py examples/beam_3d.inp               # 3d beam (C3D8)
 #   python FEM.py examples/truss_3d.inp              # 3d truss (T3D2)
 #   python FEM.py examples/reinforced_block_3d.inp   # T3D2 + C3D8
+#   python FEM.py examples/ball_springs_3d.inp       # balls as springs
 #   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
@@ -60,7 +61,7 @@ from src_FEM.main.assembly import assembly
 from src_FEM.main.solve import solve
 from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal, output_contact, \
-    output_tie, output_reference_nodes
+    output_tie, output_reference_nodes, output_springs
 from src_FEM.main.tie_constraint import tie_preprocessing, \
     tie_transformation, enforce_tie, tie_forces, constraint_reactions
 from src_FEM.main.coupling_constraint import rotation_dofs, \
@@ -269,6 +270,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             X1,elements,fsur,fvol,fdyn,freac,u,fcont,ftie,rot)
 
         output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
+
+        output_springs(elements)
 
         if tie is not None:
             output_tie(ndf,nnp,tie,ftie)

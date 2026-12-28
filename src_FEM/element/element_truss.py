@@ -15,7 +15,8 @@
 #
 # material parameter: [E, A] (Youngs-modulus, cross section area)
 # state variables   : stress tensor sig (t x t) in R3 (9 components, row by
-#                     row) and volume, as for the continuum elements
+#                     row) and volume, as for the continuum elements,
+#                     10: axial force (tension > 0), 11: not used
 #
 # coded by abartels
 ###############################################################################
@@ -82,5 +83,7 @@ def element_truss(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0):
 
     statVar[:9]=(hstress/totdV).reshape(9)
     statVar[9]=totdV
+    # axial force: mean value N = int sig dV / L
+    statVar[10]=np.trace(hstress)/totdV*area
 
     return (fvole,fdyne,finte,Ke)

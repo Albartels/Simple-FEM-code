@@ -2,6 +2,7 @@
 
 Analyse der Schwierigkeiten und Umsetzungsplan für den Simple-FEM-code.
 Stand: `T3D2` ist umgesetzt und mit `C3D8` kombinierbar. Erledigt sind dafür A1-A6, E1, E2 und aus Schritt 3 der Typ `T3D2`.
+Zusätzlich gibt es für `T3D2` das Materialgesetz `*HERTZ` (nichtlineare Feder, z.B. als Ersatz für Kugeln, siehe README).
 Offen sind B1-B3 (erst für Dreieck, Tetraeder und Keil nötig), C1 (bisher nur eine Warnung) und die Schritte 2, 4, 5, 6.
 Die Abschnitte 1 und 2 beschreiben den Zustand vor dem Umbau.
 

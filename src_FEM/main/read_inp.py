@@ -38,9 +38,15 @@
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
 #   *ELASTIC                    E [, nu]
+#   *HERTZ                      delta_0, k [, n]        (no Abaqus keyword)
+#                               force law of a spring (T3D2), e.g. a ball:
+#                               F = k (delta+delta_0)^n, compression only
+#                               delta_0: >0 preload, <0 clearance
+#                               n: exponent (default 1.5: Hertz)
 #   *SOLID SECTION, ELSET=name, MATERIAL=name
 #                               optional data line: cross section area
-#                               (required for truss elements T1D2, T3D2)
+#                               (required for truss elements T1D2, T3D2,
+#                               not used for springs with *HERTZ)
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one step):
@@ -142,13 +148,16 @@ from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
 ELEMENT_TYPES={
     'T1D2':{'ndm':1,'nen':2,'nqp':1,'nst':2,'Element_type':2},
-    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':10,'Element_type':3},
+    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':12,'Element_type':3},
     'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
     'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
 }
 
 # truss elements: the section needs the cross section area
 TRUSS_TYPES=['T1D2','T3D2']
+
+# Element_type of T3D2 elements with the force law *HERTZ (springs)
+SPRING_TYPE=4
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -431,6 +440,22 @@ def read_model(blocks):
             model.materials[current_material]['E']=to_float(b,d[0],l)
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
+
+        elif kw=='HERTZ':
+            if current_material is None:
+                b.error('*HERTZ outside of *MATERIAL')
+            d,l=first_data(b)
+            if len(b.data)>1 or len(d) not in [2,3]:
+                b.error('*HERTZ needs one data line: delta_0, k [, exponent '
+                        'n]',l)
+            delta_0=to_float(b,d[0],l)
+            k=to_float(b,d[1],l)
+            n=to_float(b,d[2],l) if len(d)>2 else 1.5
+            if k<=0.0:
+                b.error('stiffness k has to be positive',l)
+            if n<1.0:
+                b.error('exponent n has to be >= 1',l)
+            model.materials[current_material]['HERTZ']=[delta_0,k,n]
 
         elif kw=='SOLID SECTION':
             elset=require(b,'ELSET').upper()
@@ -771,18 +796,28 @@ def read_inp(filename):
     material=[]
     material_number=[0]*nel
     for m,(elset,matname,area,b) in enumerate(model.sections):
-        if matname not in model.materials or \
-                'E' not in model.materials[matname]:
-            b.error('material %s (with *ELASTIC) not defined' %matname)
-        mat=model.materials[matname]
+        mat=model.materials.get(matname,{})
+        if 'E' not in mat and 'HERTZ' not in mat:
+            b.error('material %s (with *ELASTIC or *HERTZ) not defined'
+                    %matname)
+        if 'E' in mat and 'HERTZ' in mat:
+            b.error('material %s: only one of *ELASTIC and *HERTZ is '
+                    'possible' %matname)
         entry={}    # Element_type -->> number of the material entry
         for e in model.elsets[elset]:
             if material_number[el_id[e]-1]!=0:
                 b.error('element %i is assigned to two sections' %e)
             etype=model.elements[e][0]
             formulation=ELEMENT_TYPES[etype]['Element_type']
+            if 'HERTZ' in mat:
+                if etype!='T3D2':
+                    b.error('material %s: *HERTZ is only possible for T3D2 '
+                            'elements, element %i is %s' %(matname,e,etype))
+                formulation=SPRING_TYPE
             if formulation not in entry:
-                if etype in TRUSS_TYPES:
+                if formulation==SPRING_TYPE:
+                    parameter=mat['HERTZ']
+                elif etype in TRUSS_TYPES:
                     if area is None:
                         b.error('truss elements need the cross section area '
                                 'as data line')

@@ -48,8 +48,8 @@ def read_vtu(fn):
 def truss(X, ue, b=(0., 0., 0.), E=1000., A=2.):
     mat = mat_param()
     mat.Parameter = [E, A]
-    sv = [0]*10
-    res = element_truss(0, 3, 3, 2, 1, 10, mat, np.array(b),
+    sv = [0]*12
+    res = element_truss(0, 3, 3, 2, 1, 12, mat, np.array(b),
                         np.array(X, float).T.tolist(), ue, sv, sv)
     return res, np.array(sv, float)
 
@@ -68,6 +68,7 @@ def test_truss_element_arbitrary_direction():
     assert fvol == pytest.approx(np.tile([3., 6., 9.], 2))
     assert sv[:9].reshape(3, 3) == pytest.approx(N/2.*np.outer(t, t))
     assert sv[9] == pytest.approx(6.)
+    assert sv[10] == pytest.approx(N)
 
 
 def test_tripod(tmp_path):
