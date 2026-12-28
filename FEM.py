@@ -18,6 +18,8 @@
 #   python FEM.py examples/truss_1d.inp              # 1d truss (T1D2)
 #   python FEM.py examples/L_shape_plane_strain.inp  # 2d plane strain (CPE4)
 #   python FEM.py examples/beam_3d.inp               # 3d beam (C3D8)
+#   python FEM.py examples/truss_3d.inp              # 3d truss (T3D2)
+#   python FEM.py examples/reinforced_block_3d.inp   # T3D2 + C3D8
 #   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
@@ -100,7 +102,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
 
     [elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
         numneumDofs,neumDofs,numfreeDofs,freeDofs] = input_data(nmat,nel,
-        nen,ndm,ndf,nst,nnp,
+        nen,ndm,ndf,nst,nqp,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
         solveparameter,rotdofs)
@@ -167,7 +169,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             fvol=np.zeros(nall)
             fdyn=np.zeros(nall)
             K=np.zeros((nall,nall))
-            assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
+            assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                      fvol,fdyn,fint,K)
 
             # penalty contact: contact forces and stiffness
@@ -263,7 +265,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         #######################################################################
         # output: .vtu file and terminal
         #######################################################################
-        output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,tot_time,
+        output_vtk(io_file_name,ndm,ndf,nel,nnp,step,tot_time,
             X1,elements,fsur,fvol,fdyn,freac,u,fcont,ftie,rot)
 
         output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)

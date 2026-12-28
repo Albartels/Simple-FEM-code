@@ -11,6 +11,7 @@ The following Finite Element code is written in Python. For execution of the pro
 
 ```
 python FEM.py examples/truss_1d.inp
+python FEM.py examples/truss_3d.inp
 python FEM.py examples/L_shape_plane_strain.inp
 python FEM.py examples/beam_3d.inp
 python FEM.py examples/contact_nts_2d.inp
@@ -78,7 +79,7 @@ Supported keywords:
 | `*DLOAD [, AMPLITUDE=name]` | elset, BX/BY/BZ, value (body force) |
 | `*END STEP` | |
 
-Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Only one element type and one step per model are supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
+Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `T3D2` (2-node truss in 3D), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Element types of the same dimension can be combined in one model, i.e. `T3D2` and `C3D8` (see below). Only one step per model is supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
 
 ### Examples
 In the folder `examples` the following boundary value problems are provided:
@@ -86,6 +87,8 @@ In the folder `examples` the following boundary value problems are provided:
 | Input file | Description |
 |---|---|
 | `truss_1d.inp` | 1D truss, clamped on one side, force at the other end |
+| `truss_3d.inp` | 3D truss: tripod of `T3D2` elements with a force at the top (analytical solution in the file header) |
+| `reinforced_block_3d.inp` | combined element types: block (`C3D8`) with four reinforcement bars (`T3D2`) under tension (analytical solution in the file header) |
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
@@ -105,6 +108,16 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_mortar_friction_3d.inp` | as `contact_friction_3d.inp`, but surface-to-surface (mortar) contact with Coulomb friction (run time about 2 minutes) |
 
 Own boundary value problems can be defined in the same way.
+
+### Combining element types
+Truss elements (`T3D2`, `src_FEM/element/element_truss.py`) and hexahedrons (`C3D8`) can be used in one model, e.g. reinforcement bars or tension rods. They are connected by common nodes. Notes:
+
+- Every truss needs a `*SOLID SECTION` with its cross section area. A section may contain both element types, the area is only used for the trusses. The volume of the bars is not subtracted from the surrounding hexahedrons.
+- A truss only has axial stiffness. Displacements perpendicular to it have to be supported by other elements or boundary conditions; otherwise the calculation stops with an error message or (nearly singular system) gives a warning.
+- The stress in the .vtu file is the tensor `sigma t x t` (`t`: direction of the truss) for the trusses, its trace is the axial stress.
+- `*DLOAD` acts on all elements of the model, also if only a part of them is given (warning).
+
+The difficulties and the next steps for further element types are described in `docs/mixed_element_types.md`.
 
 ### Penalty contact
 Penalty contact, frictionless or with Coulomb friction (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).

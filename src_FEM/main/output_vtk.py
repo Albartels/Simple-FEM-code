@@ -15,7 +15,7 @@ import numpy as np
 # self defined module
 from src_FEM.main.create_unstructuredgrid_vtk import *
 
-def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
+def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
         X1,elements,fsur,fvol,fdyn,freac,u,fcont=None,ftie=None,rot=None):
     
     # in this routine only writing data into files
@@ -125,7 +125,7 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     
     # writing into unstructured grid
     unstructuredGrid=vtk.vtkUnstructuredGrid()
-    create_unstructuredgrid_vtk(ndm,nen,nel,nnp,X1,elements,
+    create_unstructuredgrid_vtk(ndm,nel,nnp,X1,elements,
                                 unstructuredGrid)
     unstructuredGrid.GetFieldData().AddArray(ttime)
     unstructuredGrid.GetPointData().AddArray(u_data)

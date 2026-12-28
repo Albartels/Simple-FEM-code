@@ -1,0 +1,35 @@
+*HEADING
+3d truss: tripod with a vertical and a horizontal force at the top
+** three trusses (T3D2) from the fixed nodes 1-3 to the top node 4,
+** direction t_i, length L_i = 5, K = sum_i EA/L_i (t_i x t_i)
+** analytical solution of the top node (E=210000, A=100, h=4, radius 3):
+**   sum t_i x t_i = diag(3/2*0.6^2, 3/2*0.6^2, 3*0.8^2) = diag(0.54,0.54,1.92)
+**   u_1 =   5000*5/(210000*100*0.54) =  2.204586E-03
+**   u_3 = -20000*5/(210000*100*1.92) = -2.480159E-03
+*NODE
+1,  3.0,  0.0,               0.0
+2, -1.5,  2.598076211353316, 0.0
+3, -1.5, -2.598076211353316, 0.0
+4,  0.0,  0.0,               4.0
+*ELEMENT, TYPE=T3D2, ELSET=TRUSS
+1, 1, 4
+2, 2, 4
+3, 3, 4
+*NSET, NSET=FIX
+1, 2, 3
+*MATERIAL, NAME=STEEL
+*ELASTIC
+210000., 0.3
+*SOLID SECTION, ELSET=TRUSS, MATERIAL=STEEL
+100.
+*BOUNDARY
+FIX, PINNED
+*STEP, INC=1
+*STATIC
+1.0, 1.0
+*SOLVER CONTROLS
+10, 1e-7
+*CLOAD
+4, 1, 5000.
+4, 3, -20000.
+*END STEP

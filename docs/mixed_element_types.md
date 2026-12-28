@@ -1,7 +1,9 @@
 # Unterschiedliche Elementtypen in einer Rechnung
 
 Analyse der Schwierigkeiten und Umsetzungsplan für den Simple-FEM-code.
-Stand: nur Analyse, am Programmcode ist noch nichts geändert.
+Stand: `T3D2` ist umgesetzt und mit `C3D8` kombinierbar. Erledigt sind dafür A1-A6, E1, E2 und aus Schritt 3 der Typ `T3D2`.
+Offen sind B1-B3 (erst für Dreieck, Tetraeder und Keil nötig), C1 (bisher nur eine Warnung) und die Schritte 2, 4, 5, 6.
+Die Abschnitte 1 und 2 beschreiben den Zustand vor dem Umbau.
 
 ## 1. Kurzfassung
 
@@ -72,7 +74,8 @@ Der Kontakt mit starren Körpern arbeitet nur mit Slave-Knoten und ist nicht bet
   `C3D6` schließt mit seinen Viereckflächen konform an. Alternativ: Tie zwischen getrennten Netzen.
 - **Versteifung.** `CPE3` und `C3D4` haben konstante Dehnung: zu steif bei Biegung, Locking für nu gegen 0.5.
 - **Stäbe in 2D/3D.** `element_linear_elastic_1d` bricht für `ndm>1` ab. Nötig ist eine neue Routine mit Richtungsvektor.
-  Ein Stab hat quer keine Steifigkeit: Knoten, die nur an kollinearen Stäben hängen, machen das System singulär.
+  Ein Stab hat quer keine Steifigkeit: Knoten, deren Stäbe alle in einer Geraden oder Ebene liegen, machen das System singulär.
+  Rundungsfehler verdecken das oft (geprüft); `solve.py` schätzt deshalb die Kondition und gibt eine Warnung aus.
   In 2D (ebener Dehnungszustand, Dicke 1) ist die Stabfläche eine Fläche pro Einheitsdicke.
 - **Freiheitsgrade.** Alle Kontinuums- und Stabelemente haben `ndf=ndm`; der globale Wert kann bleiben.
   Balken und Schalen brauchen Rotationen pro Knoten (`dof=(node-1)*ndf+d` steht an vielen Stellen) und wären ein eigenes Vorhaben.
