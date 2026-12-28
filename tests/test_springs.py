@@ -21,6 +21,7 @@ from src_FEM.element.element_spring import element_spring
 from src_FEM.element.hertz_material import hertz_material
 from src_FEM.main.read_inp import read_inp, InputError
 from src_FEM.main.structs import mat_param
+from src_FEM.main.output_vtk import spring_force
 
 EXAMPLES = os.path.join(os.path.dirname(__file__), '..', 'examples')
 K = 5.0e5
@@ -168,6 +169,26 @@ def test_example_ball_springs(tmp_path, capsys):
     a = reader.GetOutput().GetCellData().GetArray('Axial_Force')
     assert a.GetValue(0) == 0.
     assert a.GetValue(73) == pytest.approx(N[1])
+    # force vector on the second node: 1000 N in x, contact angle 45 degrees
+    f = reader.GetOutput().GetCellData().GetArray('Spring_Force')
+    assert f.GetNumberOfTuples() == len(res['elements'])
+    assert f.GetTuple3(0) == (0., 0., 0.)
+    assert f.GetTuple3(73) == pytest.approx([-1000., 0., 1000.], abs=1e-4)
+
+
+def test_spring_force_vector():
+    # vector from the axial force = element force on the second node
+    class El:
+        Xe = [[1., 3.], [2., 1.], [0., 2.]]
+        statVar = [0.]*12
+    class Mat:
+        Parameter = [0.01, 2.0e5, 1.5]
+    ue = np.array([[0.002, -0.01], [0., 0.004], [0.001, -0.003]])
+    f = element_spring(0, 3, 3, 2, 1, 12, Mat, np.zeros(3), El.Xe, ue,
+                       El.statVar, [0.]*12)[2]
+    assert np.linalg.norm(f) > 1.
+    assert spring_force(El) == pytest.approx(f[3:])
+    assert spring_force(El) == pytest.approx(-f[:3])
 
 
 # -------------------------------------------------------------------- input

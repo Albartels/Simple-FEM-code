@@ -137,7 +137,7 @@ A `T3D2` element with the material law `*HERTZ` is a nonlinear spring (`src_FEM/
 - The two nodes define the direction (contact angle), which stays constant (small displacements and rotations). Four-point contact: two crossed springs per ball.
 - The spring nodes should be connected to an area of the raceway by a distributing coupling (`*COUPLING`, `*DISTRIBUTING` with dofs 1-3); a force on a single node of the raceway gives a mesh dependent deformation.
 - Open springs get a small stiffness in the tangent only, which does not change the converged solution. Models which are only held by springs need more iterations if springs open or close (`*SOLVER CONTROLS`, e.g. 30).
-- Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses).
+- Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses). `Spring_Force` is the force vector on the second node of every spring (the first node gets the opposite force), e.g. for arrows in Paraview: `Cell Centers`, then `Glyph` (arrow, orientation and scale array `Spring_Force`).
 
 A complete ball screw model (spindle, piston, 67 balls) with mesh generator, checks and evaluation is provided in `kgt/` (see `kgt/README.md`, in German).
 

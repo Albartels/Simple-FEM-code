@@ -58,6 +58,17 @@ Eine Rechnung mit `FEM.py` (8046 Freiheitsgrade) dauerte auf 2 Kernen rund 10 Mi
 
 Der wellige Verlauf mit einer Periode je Gang fehlt im Balkenmodell, weil es Biegung und Umfangsrichtung nicht kennt.
 
+### Kraftpfeile in ParaView
+
+Die `.vtu` in `kgt/ergebnisse` enthält je Feder den Vektor `Spring_Force` (Kraft auf den Kolben, die Spindel erhält
+die Gegenkraft).
+
+1. `Threshold` auf `Axial_Force` von -10000 bis -1: nur tragende Federn
+2. `Cell Centers`
+3. `Glyph`: Typ `Arrow`, `Orientation Array` und `Scale Array` = `Spring_Force`, `Scale Factor` 0.004 (4 mm je kN),
+   `Glyph Mode` = `All Points`, einfärben nach `Spring_Force` (Betrag)
+4. Ausgangsnetz mit `Opacity` 0.2 dazu einblenden
+
 ## Schritt 5: Energie
 
 ![Spiel und Energie](bilder/bild3_spiel_energie.png)
