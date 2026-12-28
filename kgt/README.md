@@ -13,7 +13,14 @@ python kgt/kgt_bilder.py                                # Bilder (matplotlib)
 ```
 
 Alle Werte aus `Parameter` lassen sich im Aufruf ändern, z. B. `--stellung 0 --gaenge 7 --fuehrung_spiel 0.1`.
-Eine Rechnung mit `FEM.py` (8046 Freiheitsgrade) dauerte auf 2 Kernen rund 10 Minuten und braucht etwa 4 GB.
+Rechenzeit mit `FEM.py` (dünnbesetzte Matrizen, 2 Kerne, 13 Iterationen):
+
+| Netz | Freiheitsgrade | Elementschleife je Iteration | Lösen je Iteration | Gesamt |
+|---|---|---|---|---|
+| grob | 8 049 | 9 s | 0,4 s | 2 min |
+| mittel | 55 815 | 80 s | 30 s | 25 min |
+
+Der Speicherbedarf beim groben Netz liegt bei 0,3 GB.
 
 ## Schritt 1: Netz
 
@@ -94,7 +101,7 @@ Diese Reihe stammt aus `kgt_kontrolle.py`.
 ## Schritt 7: Absicherung
 
 - `FEM.py` und `kgt_kontrolle.py` (eigene Elemente, Kopplungen und Löser, gleiches Netz) stimmen überein:
-  Kraft mittig höchstens 2e-5 N Unterschied je Kugel.
+  höchstens 2e-5 N Unterschied je Kugel, auch mit dem mittleren Netz.
 - `FEM.py` braucht 12 Newton-Korrekturen, am Ende quadratische Konvergenz.
 
 | Höchste Kugelkraft [kN] | Kraft mittig | Zahnkraft | Zahnkraft, Spiel 0,1 |

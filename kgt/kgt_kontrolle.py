@@ -3,8 +3,7 @@
 ###############################################################################
 # Unabhaengige Kontrollrechnung zum KGT-Modell mit duenn besetzten Matrizen.
 # Verwendet das Netz aus kgt_modell.py, aber weder Elemente, Kopplungen noch
-# Loeser des Simple-FEM-code. Gedacht fuer Kontrolle und Netzstudie, bis der
-# Code selbst duenn besetzt rechnet.
+# Loeser des Simple-FEM-code. Gedacht fuer Kontrolle und Netzstudien.
 #
 # Struktur linear, nur die Federn sind nichtlinear: K0 (mit konstanten
 # Hilfsfedern D0) wird einmal faktorisiert, Newton laeuft nur ueber die

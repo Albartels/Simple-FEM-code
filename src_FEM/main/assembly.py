@@ -4,11 +4,16 @@
 # Assembly of all element rhs (finte,fvole,fdyne) and stiffnesses (Ke).
 # New element routines should be added here using a new Element_type
 #
+# K: dense numpy matrix [nall x nall] or SparseAssembler (sparse_matrix.py),
+# in the latter case the element matrices are collected as triplets.
+#
 # coded by abartels
 ###############################################################################
 
 import sys
 import numpy as np
+
+from src_FEM.main.sparse_matrix import add_to_matrix
 
 # self defined elements
 from src_FEM.element.element_linear_elastic import  *
@@ -77,6 +82,6 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
         fdyn[gdof]+=fdyne
         
         # assembly of element stiffness Ke into global stiffness K
-        K[np.ix_(gdof,gdof)]+=Ke
-    
+        add_to_matrix(K,gdof,Ke)
+
     return 0

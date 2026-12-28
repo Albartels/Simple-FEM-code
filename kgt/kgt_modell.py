@@ -283,8 +283,7 @@ def pruefe(m):
     ndof = 3*len(X)
     return dict(kugeln=n, federn=2*n, kopplungen=len(m['ref']),
                 knoten=len(X), hexaeder=len(m['Es'])+len(m['Ek']), ndof=ndof,
-                knoten_je_kopplung=(min(nk), max(nk)),
-                speicher_K_GB=ndof**2*8/1e9)
+                knoten_je_kopplung=(min(nk), max(nk)))
 
 
 ###############################################################################
@@ -497,8 +496,8 @@ def main():
     if not a['rechnen']:
         return
     if a['netz'] != 'grob':
-        print('Hinweis: K ist voll besetzt, die Rechnung braucht etwa '
-              '%.0f GB' % (7*info['speicher_K_GB']))
+        print('Hinweis: die Elementschleife bestimmt die Rechenzeit, '
+              'schneller ist kgt_kontrolle.py')
     u, erg = rechne(m, inp, a['ordner'])
     e = werte_aus(m, u, erg['freac'])
     e['Q_balken'] = balkenmodell(p).tolist()

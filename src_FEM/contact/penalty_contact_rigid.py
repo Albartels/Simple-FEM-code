@@ -39,6 +39,8 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.contact.friction import rigid_friction, OPEN, SLIP
 
 
@@ -107,7 +109,7 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
             KAA=eps*np.outer(n,n)
             if dndx is not None:
                 KAA+=eps*g*dndx
-            K[np.ix_(dofs,dofs)]+=KAA
+            add_to_matrix(K,dofs,KAA)
 
             if mu>0.0:
                 # anchor point fixed to the rigid body (body coordinates
@@ -122,7 +124,7 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
                 contact.slipdir[ii]=t/np.linalg.norm(t) \
                     if state==SLIP else None
                 fcont[dofs]+=ff
-                K[np.ix_(dofs,dofs)]+=Kf
+                add_to_matrix(K,dofs,Kf)
                 contact.state[ii]=state
                 contact.tforce[ii]=t
                 contact.hist_trial[ii]=x0_new-uR

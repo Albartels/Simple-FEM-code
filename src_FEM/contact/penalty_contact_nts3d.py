@@ -72,6 +72,8 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # corner coordinates of the bilinear quadrilateral
@@ -381,7 +383,7 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             (fc,Kc,xi,g)=nts3d_element(xs,Xf[jj],eps,kin)
             cdofs=dofs(ns)+[d for nn in faces[jj] for d in dofs(nn)]
             fcont[cdofs]+=fc
-            K[np.ix_(cdofs,cdofs)]+=Kc
+            add_to_matrix(K,cdofs,Kc)
 
             if mu>0.0:
                 xi0=anchor3d(contact,ii,jj,ns,x,x_n)
@@ -390,7 +392,7 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
                 contact.slipdir[ii]=t/np.linalg.norm(t) if state==SLIP \
                     else None
                 fcont[cdofs]+=ff
-                K[np.ix_(cdofs,cdofs)]+=Kf
+                add_to_matrix(K,cdofs,Kf)
                 contact.state[ii]=state
                 contact.tforce[ii]=t
                 contact.hist_trial[ii]=(jj,xi0_new)
