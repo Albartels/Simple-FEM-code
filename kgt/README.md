@@ -425,3 +425,31 @@ Zahnfuß und Kontaktflächen sind nicht netzkonvergent und nicht zum Nachweis ge
 ![Segmentwelle](bilder/fe_0_4_segmentwelle.png)
 ![Kugeln](bilder/fe_0_5_kugeln.png)
 ![Gehäuse](bilder/fe_0_6_gehaeuse.png)
+
+## Kontaktdruck auf der Gehäuseinnenwand
+
+```
+python kgt/kgt_bohrung_druck.py [Ergebnisordner]     # 0° und 45° mit Gehäuse, Axiallager 2500, --rille bogen
+```
+
+Druck = Kraft der Spaltfeder durch die zugehörige Fläche am Kolbenmantel. 166 kN, Spiel 0,062 mm, reibungsfrei.
+
+![Abwicklung](bilder/druck_abwicklung.png)
+
+| | Kraft [kN] | Spitze an der Kante [MPa] | Mittel über rund 25 mm am Kolbenende [MPa] |
+|---|---|---|---|
+| 0°, Ende −z (gegenüber Segment) | 77 | 134 | 40 |
+| 0°, Ende +z (Segmentseite) | 12 | 34 | 31 |
+| 45°, Ende −z | 91 | 129 | 26 |
+| 45°, Ende +z | 22 | 76 | 36 |
+
+Kraft: Summe der Beträge. Mittel: ungünstigste Mantellinie.
+
+**Güte:** Mit 2,5-facher Kontaktsteifigkeit (0°, −z) steigt die Spitze von 134 auf 155 MPa, das Mittel über 25 mm von
+40 auf 45 MPa, die höchste Kugelkraft ändert sich um 0,5 %. Die Spitze sitzt auf einer scharfen Kante und hängt vom
+Netz ab, sie ist kein Auslegungswert. Fase oder Balligkeit am Kolbenende sind nicht modelliert.
+
+![0°, gegenüber Segment](bilder/druck_0_unten.png)
+![0°, Segmentseite](bilder/druck_0_oben.png)
+![45°, gegenüber Segment](bilder/druck_45_unten.png)
+![45°, Segmentseite](bilder/druck_45_oben.png)
