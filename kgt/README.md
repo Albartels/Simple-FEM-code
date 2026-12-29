@@ -2,6 +2,8 @@
 
 FE-Modell des Kugelgewindetriebs (17-mm-Variante) für den Simple-FEM-code: Spindel und Kolben aus `C3D8`,
 je Kugel zwei gekreuzte Federn (`T3D2` + `*HERTZ`), Anbindung über verteilte Kopplungen (RBE3).
+Teil 1 bis 4 rechnen mit festem Druckwinkel (`--rille fest`, Standard), Teil 5 beschreibt das Federmodell mit
+veränderlichem Druckwinkel (`--rille bogen`).
 
 Es gibt zwei Modelle:
 
@@ -336,3 +338,74 @@ delta_0 = −Spiel, k = 10⁶ N/mm je Knoten). Eine Passfeder hält den Kolben g
 - Die Pressung an der Kolbenkante ist mit diesem Netz nicht auswertbar.
 - Der Nachweis der Gehäusefestigkeit ist nicht enthalten. Das Gehäuse ist kein Konstruktionsstand für den Guss.
 - Ein Netz, eine Lastrichtung.
+
+# Teil 5: Federmodell mit veränderlichem Druckwinkel
+
+```
+python kgt/kgt_modell.py --lastfall zahn --rille bogen --rechnen
+python kgt/kgt_verzahnung.py --axiallager_c 2500 --fuehrung bohrung --rille bogen --rechnen --schnell
+python kgt/kgt_rille_bilder.py          # Bilder, beide Federmodelle bei 0° und 45° nötig
+```
+
+## Schritt 1: Was ist anders?
+
+Unter Last wandert der Kontaktpunkt in der Rille, der Druckwinkel steigt. Das bisherige Element hält 45° fest.
+
+| | `--rille fest` | `--rille bogen` |
+|---|---|---|
+| Element | `element_spring.py`, `*HERTZ` | `element_spring_groove.py`, `*HERTZ, TYPE=GROOVE` |
+| Federknoten | Kontaktpunkte, Abstand d = 10,5 mm | Krümmungsmitten der Rillen, Abstand A₀ = 2r − d = 0,42 mm |
+| Einfederung | `delta = -t . (u2-u1)` | `a = P (X2+u2-X1-u1)`, `delta = abs(a) - A0` |
+| Richtung | `t` konstant | `t = a/abs(a)`, folgt den Verschiebungen |
+| Kraft auf den Kolben | `+F t` | `-F t` |
+| Steifigkeit | `F' t x t` | `F' t x t + F/abs(a) (P - t x t)` |
+| Kraftgesetz | `F = k delta^1.5` | gleich, gleiches k |
+| Kopplung an die Laufbahn | Knoten um den Kontaktpunkt | dieselben Knoten |
+
+`P = I - s x s` blendet die Richtung s längs der Rille aus. Dort rollt die Kugel, es wirkt keine Kraft. s folgt aus
+Gewindeachse und Steigung, beide stehen in der zweiten Datenzeile von `*HERTZ, TYPE=GROOVE`.
+
+## Schritt 2: Annahmen
+
+- Schmiegung r/d = 0,52 für Spindel und Kolben (r = 5,46 mm), **angenommen**, keine Zeichnungsangabe.
+- Unbelasteter Druckwinkel 45°, k = 335 000 N/mm^1,5 wie bisher (mit 0,52 bestimmt).
+- Reibung, Masse und Käfigkräfte der Kugeln fehlen. Die Laufbahnkante ist nicht abgebildet.
+
+## Schritt 3: Kugelkräfte
+
+![Kugelkräfte](bilder/bild14_federmodell_kugelkraefte.png)
+
+| 166 kN, Axiallager 2500 N/µm | fest | bogen | Änderung |
+|---|---|---|---|
+| Gehäuse, 0°: höchste Kugelkraft [kN] / S₀ | 6,53 / 1,05 | **6,13 / 1,12** | −6 % |
+| Gehäuse, 45° | 5,26 / 1,31 | **4,92 / 1,40** | −6 % |
+| Starre Bänder, 0° | 4,85 / 1,42 | 4,46 / 1,54 | −8 % |
+| Starre Bänder, 45° | 4,41 / 1,56 | 4,00 / 1,72 | −9 % |
+| Mittlere Kugelkraft (Gehäuse, 0°) [kN] | 3,53 | 3,23 | −8 % |
+| Kolbenweg axial (Gehäuse, 0°) [mm] | 0,203 | 0,195 | −4 % |
+
+![Druckwinkel](bilder/bild15_druckwinkel.png)
+
+- Der Druckwinkel stellt sich auf 49 bis 54° ein.
+- Im Gehäuse sinkt die Spitze weniger als der Mittelwert. Sie kommt vom Kippen des Kolbens, das bleibt gleich
+  (0,72 statt 0,73 mrad).
+- Energie in den Kugeln (Gehäuse, 0°): 4,05 statt 4,69 J. Alle anderen Anteile ändern sich um höchstens 0,05 J.
+
+**Einfluss der Schmiegung** (starre Bänder, 0°): Mit 0,54 und dafür passendem k = 266 057 ergeben sich 4,44 statt
+4,46 kN bei 48 bis 49,5°. Die Spitze ist hier unempfindlich, der Kolbenweg steigt von 0,193 auf 0,206 mm.
+
+## Schritt 4: Absicherung
+
+- Handrechnung einer Kugel, Tangente gegen Differenzenquotient, Grenzfall sehr weiter Rille gleich `*HERTZ`:
+  `tests/test_springs_groove.py`.
+- Spindelmoment gleich F·p/2π, Kraft mal Weg gleich Energiebilanz (Abweichung unter 4·10⁻⁸).
+- MBS mit freiem Druckwinkel, glatter Kolben mit Zahnkraft:
+
+| Höchste Kugelkraft [kN] | FE fest | FE bogen | MBS bogen | Winkel FE | Winkel MBS |
+|---|---|---|---|---|---|
+| Mitte | 4,34 | 3,96 | 3,98 | 49,6–52,3° | 49,2–51,9° |
+| Hubende | 4,49 | 4,03 | 4,20 | 49,6–52,5° | 49,3–52,1° |
+
+## Output für den nächsten Schritt
+
+`druckwinkel_1` in der `.json` (je Kugel), `Q1` und `Spring_Force` in der `.vtu` mit der aktuellen Kraftrichtung.

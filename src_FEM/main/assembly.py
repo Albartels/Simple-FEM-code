@@ -20,6 +20,7 @@ from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
 from src_FEM.element.element_truss import element_truss
 from src_FEM.element.element_spring import element_spring
+from src_FEM.element.element_spring_groove import element_spring_groove
 
 def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K):
@@ -67,6 +68,13 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
         elif elements[e].mat.Element_type==4:
             
             [fvole,fdyne,finte,Ke]=element_spring(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec,elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==5:
+            
+            [fvole,fdyne,finte,Ke]=element_spring_groove(
                     e,ndm,ndf,nen,nqp,nst,
                     elements[e].mat,b_vec,elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)

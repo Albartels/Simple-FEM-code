@@ -27,6 +27,7 @@ from dataclasses import dataclass, asdict
 import numpy as np
 
 from kgt_modell import (Parameter, HIER, kugeln, vollwelle, ebenen, flecken,
+                        federknoten, kugelmaterial, kugelkraefte,
                         hex_steifigkeit, hex_volumen, _gradient, _S)
 from gehaeuse_netz import gehaeuse
 from verzahnung_netz import GRAD, waelzradius, kolbenweg, kolben, segmentwelle
@@ -174,9 +175,9 @@ def baue(p):
 
     # Federn
     fe, flecke, Xf = [], [], []
-    for a, b in kg['federn']:
-        fa = flecken(X, mantel, a, p.einflussradius)
-        fb = flecken(X, bohrung, b, p.einflussradius)
+    for (ka, kb), (a, b) in federknoten(p, kg):
+        fa = flecken(X, mantel, ka, p.einflussradius)
+        fb = flecken(X, bohrung, kb, p.einflussradius)
         for i in range(kg['n']):
             fe.append([n3+len(Xf), n3+len(Xf)+1])
             Xf += [a[i], b[i]]
@@ -318,8 +319,8 @@ def schreibe_inp(m, datei):
     z.append('*NSET, NSET=FUEHRUNG')
     liste(m['band'])
     z += ['*MATERIAL, NAME=STAHL', '*ELASTIC',
-          '%g, %g' % (p.e_modul, p.nu), '*MATERIAL, NAME=KUGEL', '*HERTZ',
-          '%g, %g' % (p.delta_0, p.hertz_k)]
+          '%g, %g' % (p.e_modul, p.nu), '*MATERIAL, NAME=KUGEL']
+    z += kugelmaterial(p)
     z += ['*SOLID SECTION, ELSET=%s, MATERIAL=%s' % s for s in
           (('SPINDEL', 'STAHL'), ('KOLBEN', 'STAHL'), ('WELLE', 'STAHL'),
            ('KUGELN_1', 'KUGEL'), ('KUGELN_2', 'KUGEL'))]
@@ -401,7 +402,9 @@ def schnelle_assemblierung(m):
     # linear-elastisch: Ke wird einmal fuer alle berechnet. Federn rechnet
     # weiter das Element des Codes.
     from src_FEM.element.element_spring import element_spring
+    from src_FEM.element.element_spring_groove import element_spring_groove
     from src_FEM.element.element_truss import element_truss
+    routinen = {3: element_truss, 4: element_spring, 5: element_spring_groove}
     from src_FEM.main.sparse_matrix import SparseAssembler, add_to_matrix
     import scipy.sparse as sp
     p, X = m['p'], m['X']
@@ -429,8 +432,7 @@ def schnelle_assemblierung(m):
         for e in range(len(E), nel):
             el = elements[e]
             gd = np.reshape(el.edof, 6, order='F')
-            routine = element_spring if el.mat.Element_type == 4 \
-                else element_truss
+            routine = routinen[el.mat.Element_type]
             r = routine(e, ndm, ndf, el.nen, el.nqp, el.nst, el.mat,
                         b_vec, el.Xe, u[np.array(el.edof), 0],
                         el.statVar, el.statVar0)
@@ -465,13 +467,8 @@ def werte_aus(m, u, erg):
     p, X = m['p'], m['X']
     n = m['kg']['n']
     phi = p.lenkwinkel*GRAD
-    A, B = m['federn'].T
-    t = (X[B]-X[A])/p.kugel_d
-    rel = -np.sum(t*(u[B]-u[A]), axis=1)
-    d = np.maximum(rel+p.delta_0, 0.0)
-    Q = p.hertz_k*d**1.5
-    Fk = Q[:, None]*t
-    mz = -(X[A, 0]*Fk[:, 1]-X[A, 1]*Fk[:, 0]).sum()
+    k = kugelkraefte(m, u)
+    d, Q, Fk, mz = k['d'], k['Q'], k['Fk'], k['mz']
     U = {}
     for name, E in (('spindel', m['Es']), ('kolben', m['Ek']),
                     ('segmentwelle', m['Ew']), ('gehaeuse', m['Eg'])):
@@ -547,7 +544,7 @@ def werte_aus(m, u, erg):
                                      for i in (0, 1)]
     innen = 2*sum(U.get(q, 0.0) for q in ('spindel', 'kolben', 'segmentwelle',
                                           'gehaeuse', 'axiallager')) \
-        + float(np.sum(Q*rel))/1e3+arbeit_k
+        + k['arbeit']/1e3+arbeit_k
     ges = max(np.linalg.norm(fc), 1e-9)
     y_kontakt = sum(float(np.sum(np.linalg.norm(
         c.fcont[:3*len(X)].reshape(-1, 3)[q['slave']], axis=1)
@@ -563,6 +560,7 @@ def werte_aus(m, u, erg):
     kr = lambda name: (R[[3*rp[name], 3*rp[name]+2]]/1e3).tolist()
     return dict(
         Q1=Q[:n].tolist(), Q2=Q[n:].tolist(), zaehne=zaehne,
+        druckwinkel_1=k['winkel'][:n].tolist(),
         kontakt_mitte_y=y_kontakt,
         zahnkraft_kN=(fc/1e3).tolist(),
         soll_zahnkraft_kN=[-p.kraft*np.tan(al)/1e3, 0.0, -p.kraft/1e3],
@@ -581,7 +579,7 @@ def werte_aus(m, u, erg):
 def drucke(e):
     print('\nErgebnis')
     for k, v in e.items():
-        if k not in ('Q1', 'Q2', 'parameter', 'modell', 'bohrung'):
+        if k not in ('Q1', 'Q2', 'druckwinkel_1', 'parameter', 'modell', 'bohrung'):
             print('  %-24s %s' % (k, v))
 
 
@@ -610,6 +608,8 @@ def main():
         name += '_gehaeuse%g' % p.bohrung_spiel
     if p.axiallager_c:
         name += '_lager%g' % p.axiallager_c
+    if p.rille == 'bogen':
+        name += '_bogen%g' % p.schmiegung
     inp = os.path.join(a['ordner'], name+'.inp')
     schreibe_inp(m, inp)
     for k, v in info.items():

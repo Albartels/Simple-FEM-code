@@ -41,6 +41,8 @@ def rbe3(X, XR, fl):
 
 def loese(m, D0=1.0e5):
     p, X = m['p'], m['X']
+    if p.rille != 'fest':
+        raise ValueError('Kontrollrechnung nur fuer rille = fest')
     nref = len(m['ref'])
     N = 3*(len(X)-nref)                     # Referenzknoten stehen am Ende
     I, J, V = [], [], []

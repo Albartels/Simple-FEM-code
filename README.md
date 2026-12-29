@@ -70,6 +70,7 @@ Supported keywords:
 | `*MATERIAL, NAME=name` | |
 | `*ELASTIC` | E [, nu] |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
+| `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
 | `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements, not for `*HERTZ`) |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n]` | (n: maximum number of increments) |
@@ -138,6 +139,32 @@ A `T3D2` element with the material law `*HERTZ` is a nonlinear spring (`src_FEM/
 - The spring nodes should be connected to an area of the raceway by a distributing coupling (`*COUPLING`, `*DISTRIBUTING` with dofs 1-3); a force on a single node of the raceway gives a mesh dependent deformation.
 - Open springs get a small stiffness in the tangent only, which does not change the converged solution. Models which are only held by springs need more iterations if springs open or close (`*SOLVER CONTROLS`, e.g. 30).
 - Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses). `Spring_Force` is the force vector on the second node of every spring (the first node gets the opposite force), e.g. for arrows in Paraview: `Cell Centers`, then `Glyph` (arrow, orientation and scale array `Spring_Force`).
+
+#### Ball in circular grooves: contact angle follows the load
+With `TYPE=GROOVE` (`src_FEM/element/element_spring_groove.py`) the two nodes are the **centres of curvature of the grooves** instead of the contact points:
+
+```
+*MATERIAL, NAME=BALL
+*HERTZ, TYPE=GROOVE
+0.0, 335000, 1.5
+0, 0, 0,  0, 0, 1,  17
+```
+
+The second line describes the groove: a point on the axis, the direction of the axis and the lead (axial distance of one turn, right-handed positive, 0 for a ring groove as in a ball bearing).
+
+| | `*HERTZ` | `*HERTZ, TYPE=GROOVE` |
+|---|---|---|
+| Nodes | contact points, distance = ball diameter `d` | centres of curvature, distance `A_0 = 2 r - d` (`r`: groove radius) |
+| Vector between the nodes | `X_2 - X_1`, constant | `a = P (X_2+u_2-X_1-u_1)`, `P = I - s x s` |
+| Direction | `t = (X_2-X_1)/L`, constant | `t = a/|a|`, depends on `u` |
+| Compression | `delta = -t . (u_2-u_1)` | `delta = |a| - A_0` |
+| Force on node 2 | `+F t` | `-F t` (the centres are pulled together, the ball is compressed) |
+| Tangent | `F' t x t` | `F' t x t + F/|a| (P - t x t)` |
+
+- `F(delta)` is identical in both models. `s` is the direction of the groove: there is no force in this direction, the ball rolls.
+- Both grooves have the same direction of force, `k` contains both contacts. Mass, friction and spin of the ball are not included.
+- The spring nodes are not on the raceway. The distributing coupling should use the nodes of the raceway around the contact point.
+- Output as above. `Axial_Force` is negative for a compressed ball, `Spring_Force` contains the current direction.
 
 A complete ball screw model (spindle, piston, 67 balls) with mesh generator, checks and evaluation is provided in `kgt/` (see `kgt/README.md`, in German).
 

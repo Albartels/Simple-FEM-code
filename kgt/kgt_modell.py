@@ -41,6 +41,11 @@ class Parameter:
     druckwinkel: float = 45.0     # Grad
     hertz_k: float = 335000.0     # N/mm^1.5, beide Kontakte einer Kugel
     delta_0: float = 0.0          # >0 Vorspannung, <0 Spiel (Drucklinie)
+    # Federmodell der Kugel: 'fest'  Druckwinkel bleibt konstant (*HERTZ),
+    #                        'bogen' Rillen als Kreisboegen, der Druckwinkel
+    #                                stellt sich ein (*HERTZ, TYPE=GROOVE)
+    rille: str = 'fest'
+    schmiegung: float = 0.52      # Rillenradius/Kugeldurchmesser, Annahme
     # Spindel
     kern_d: float = 34.5
     lagermitte: float = 218.2     # Axiallager bei z = +/- lagermitte
@@ -164,11 +169,65 @@ def kugeln(p):
     # Normale auf Schraubenlinie und Radius
     b = np.cos(gamma)*ez-np.sin(gamma)*et
     a = np.radians(p.druckwinkel)
-    federn = []
+    h = (p.schmiegung-0.5)*p.kugel_d           # Kugelmitte -> Rillenmitte
+    federn, mitten = [], []
     for sinn in (1, -1):         # 1: Spindel drueckt Kolben nach +z
         t = np.cos(a)*er+sinn*np.sin(a)*b
         federn.append((M-t*p.kugel_d/2, M+t*p.kugel_d/2))
-    return dict(M=M, phi=phi, gamma=gamma, n=n, federn=federn)
+        # die Mitte jeder Rille liegt auf der anderen Seite der Kugel
+        mitten.append((M+t*h, M-t*h))
+    return dict(M=M, phi=phi, gamma=gamma, n=n, federn=federn, mitten=mitten,
+                er=er, b=b)
+
+
+def federknoten(p, kg):
+    # Paare (Kontaktpunkte, Federknoten) je Kontaktdiagonale. Angebunden wird
+    # immer der Laufbahnbereich um den Kontaktpunkt.
+    if p.rille not in ('fest', 'bogen'):
+        sys.exit('Fehler: rille muss fest oder bogen sein')
+    if p.rille == 'bogen' and p.schmiegung <= 0.5:
+        sys.exit('Fehler: schmiegung muss groesser als 0.5 sein')
+    return zip(kg['federn'], kg['federn'] if p.rille == 'fest'
+               else kg['mitten'])
+
+
+def kugelmaterial(p):
+    # Zeilen der .inp-Datei fuer das Kraftgesetz der Kugeln
+    if p.rille == 'fest':
+        return ['*HERTZ', '%g, %g' % (p.delta_0, p.hertz_k)]
+    # zweite Zeile: Punkt und Richtung der Gewindeachse, Steigung
+    return ['*HERTZ, TYPE=GROOVE', '%g, %g, 1.5' % (p.delta_0, p.hertz_k),
+            '0, 0, 0, 0, 0, 1, %.12g' % p.steigung]
+
+
+def kugelkraefte(m, u):
+    # Einfederung, Kugelkraft, Kraftvektor auf den Kolben und Druckwinkel
+    # aller Federn aus den Verschiebungen
+    p, X, kg = m['p'], m['X'], m['kg']
+    A, B = m['federn'].T
+    du = u[B]-u[A]
+    if p.rille == 'fest':
+        t = (X[B]-X[A])/p.kugel_d
+        delta = -np.sum(t*du, axis=1)
+    else:
+        a0 = X[B]-X[A]
+        s = np.tile(np.cross(kg['b'], kg['er']), (2, 1))     # laengs der Rille
+        a = a0+du
+        a = a-np.sum(a*s, axis=1)[:, None]*s
+        L = np.linalg.norm(a, axis=1)
+        t = -a/L[:, None]
+        delta = L-np.linalg.norm(a0, axis=1)
+    d = np.maximum(delta+p.delta_0, 0.0)
+    Q = p.hertz_k*d**1.5
+    er, b = np.tile(kg['er'], (2, 1)), np.tile(kg['b'], (2, 1))
+    winkel = np.degrees(np.arctan2(np.abs(np.sum(t*b, axis=1)),
+                                   np.sum(t*er, axis=1)))
+    Fk = Q[:, None]*t
+    # Moment auf die Spindel, Kraft wirkt durch die Kugelmitte
+    M = np.tile(kg['M'], (2, 1))
+    mz = -(M[:, 0]*Fk[:, 1]-M[:, 1]*Fk[:, 0]).sum()
+    return dict(d=d, Q=Q, Fk=Fk, winkel=winkel, mz=mz,
+                arbeit=-float(np.sum(Fk*du)))
 
 
 def flecken(X, knoten, punkte, radius):
@@ -230,9 +289,9 @@ def baue(p):
     # Federknoten (Referenzknoten der Kopplungen)
     fe, flecke, Xf = [], [], []
     k0 = len(X)
-    for a, b in kg['federn']:
-        fa = flecken(X, mantel, a, p.einflussradius)
-        fb = flecken(X, bohrung, b, p.einflussradius)
+    for (ka, kb), (a, b) in federknoten(p, kg):
+        fa = flecken(X, mantel, ka, p.einflussradius)
+        fb = flecken(X, bohrung, kb, p.einflussradius)
         for i in range(kg['n']):
             fe.append([k0+len(Xf), k0+len(Xf)+1])
             Xf += [a[i], b[i]]
@@ -271,10 +330,11 @@ def pruefe(m):
     t = X[m['federn'][:, 1]]-X[m['federn'][:, 0]]
     L = np.linalg.norm(t, axis=1)
     n = m['kg']['n']
-    assert np.allclose(L, p.kugel_d), 'Stablaenge ungleich Kugeldurchmesser'
+    soll = p.kugel_d if p.rille == 'fest' else (2*p.schmiegung-1)*p.kugel_d
+    assert np.allclose(L, soll), 'Stablaenge'
     # Moment je Axialkraft jeder Feder: muss exakt p/(2 pi) sein
     e = t/L[:, None]
-    A = X[m['federn'][:, 0]]
+    A = X[m['federn']].mean(1)                   # Kugelmitte
     mz = A[:, 0]*e[:, 1]-A[:, 1]*e[:, 0]
     assert np.allclose(np.abs(mz/e[:, 2]), p.steigung/2/np.pi), 'Federrichtung'
     for E in (m['Es'], m['Ek']):
@@ -340,7 +400,7 @@ def schreibe_inp(m, datei):
           % p.lastfall]
     z += ['** %s = %s' % kv for kv in asdict(p).items()]
     z.append('*NODE')
-    z += ['%i, %.9g, %.9g, %.9g' % (i+1, *x) for i, x in enumerate(X)]
+    z += ['%i, %.12g, %.12g, %.12g' % (i+1, *x) for i, x in enumerate(X)]
     nr = 1
     for name, E, typ in (('SPINDEL', m['Es'], 'C3D8'),
                          ('KOLBEN', m['Ek'], 'C3D8'),
@@ -361,8 +421,8 @@ def schreibe_inp(m, datei):
     z.append('*NSET, NSET=FUEHRUNG')
     liste(m['band'])
     z += ['*MATERIAL, NAME=STAHL', '*ELASTIC',
-          '%g, %g' % (p.e_modul, p.nu), '*MATERIAL, NAME=KUGEL', '*HERTZ',
-          '%g, %g' % (p.delta_0, p.hertz_k)]
+          '%g, %g' % (p.e_modul, p.nu), '*MATERIAL, NAME=KUGEL']
+    z += kugelmaterial(p)
     z += ['*SOLID SECTION, ELSET=%s, MATERIAL=%s' % s for s in
           (('SPINDEL', 'STAHL'), ('KOLBEN', 'STAHL'),
            ('KUGELN_1', 'KUGEL'), ('KUGELN_2', 'KUGEL'))]
@@ -388,12 +448,8 @@ def werte_aus(m, u, freac):
     # u: Verschiebungen [nnp, 3], freac: Auflagerkraefte (alle Freiheitsgrade)
     p, X = m['p'], m['X']
     n = m['kg']['n']
-    A, B = m['federn'].T
-    t = (X[B]-X[A])/p.kugel_d
-    d = np.maximum(-np.sum(t*(u[B]-u[A]), axis=1)+p.delta_0, 0.0)
-    Q = p.hertz_k*d**1.5
-    Fk = Q[:, None]*t                                # Kraft auf den Kolben
-    mz = -(X[A, 0]*Fk[:, 1]-X[A, 1]*Fk[:, 0]).sum()  # Kraft auf Spindel: -Fk
+    k = kugelkraefte(m, u)
+    d, Q, Fk, mz = k['d'], k['Q'], k['Fk'], k['mz']
     U = {}
     for name, E in (('spindel', m['Es']), ('kolben', m['Ek'])):
         ue = u[E].reshape(len(E), 24)
@@ -406,10 +462,11 @@ def werte_aus(m, u, freac):
     zb = X[m['band'], 2]-p.stellung
     fuehrung = [float(Rx[s*zb > 0].sum())/1e3 for s in (-1, 1)]
     arbeit += float(Rx@m['band_ux'])/1e3
-    innen = 2*(U['spindel']+U['kolben'])+np.sum(Q*(d-p.delta_0))/1e3
+    innen = 2*(U['spindel']+U['kolben'])+k['arbeit']/1e3
     Fz = Fk[:, 2].sum()
     return dict(
         Q1=Q[:n].tolist(), Q2=Q[n:].tolist(),
+        druckwinkel_1=k['winkel'][:n].tolist(),
         axialkraft_kN=Fz/1e3, soll_axialkraft_kN=p.kraft/1e3,
         spindelmoment_Nm=mz/1e3,
         soll_moment_Nm=p.kraft*p.steigung/2/np.pi/1e3,
@@ -488,6 +545,8 @@ def main():
     m = baue(p)
     info = pruefe(m)
     name = 'kgt_%s_%s' % (p.lastfall, a['netz'])
+    if p.rille == 'bogen':
+        name += '_bogen'
     inp = os.path.join(a['ordner'], name+'.inp')
     schreibe_inp(m, inp)
     for k, v in info.items():
@@ -512,7 +571,7 @@ def main():
 def drucke(e):
     print('\nErgebnis')
     for k, v in e.items():
-        if k not in ('Q1', 'Q2', 'Q_balken', 'parameter', 'modell'):
+        if k not in ('Q1', 'Q2', 'Q_balken', 'druckwinkel_1', 'parameter', 'modell'):
             print('  %-24s %s' % (k, v))
 
 
