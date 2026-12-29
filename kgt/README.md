@@ -409,3 +409,19 @@ Gewindeachse und Steigung, beide stehen in der zweiten Datenzeile von `*HERTZ, T
 ## Output für den nächsten Schritt
 
 `druckwinkel_1` in der `.json` (je Kugel), `Q1` und `Spring_Force` in der `.vtu` mit der aktuellen Kraftrichtung.
+
+## FE-Bilder
+
+```
+python kgt/kgt_fe_bilder.py [Ergebnisordner] [Lenkwinkel]     # rund 10 s, ohne vtk
+```
+
+Mittelstellung im Gehäuse, 166 kN, `--rille bogen`, Verformung 50-fach. Knotenspannungen gemittelt, grobes Netz:
+Zahnfuß und Kontaktflächen sind nicht netzkonvergent und nicht zum Nachweis geeignet.
+
+![Schnitt](bilder/fe_0_1_schnitt_mises.png)
+![Verschiebung](bilder/fe_0_2_schnitt_uz.png)
+![Kolben](bilder/fe_0_3_kolben.png)
+![Segmentwelle](bilder/fe_0_4_segmentwelle.png)
+![Kugeln](bilder/fe_0_5_kugeln.png)
+![Gehäuse](bilder/fe_0_6_gehaeuse.png)
