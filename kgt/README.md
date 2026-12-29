@@ -453,3 +453,32 @@ Netz ab, sie ist kein Auslegungswert. Fase oder Balligkeit am Kolbenende sind ni
 ![0°, Segmentseite](bilder/druck_0_oben.png)
 ![45°, gegenüber Segment](bilder/druck_45_unten.png)
 ![45°, Segmentseite](bilder/druck_45_oben.png)
+
+## Einfluss des Spiels in der Bohrung
+
+```
+python kgt/kgt_verzahnung.py --lenkwinkel 45 --axiallager_c 2500 --rille bogen --fuehrung bohrung \
+       --bohrung_spiel 0.022 --rechnen --schnell
+python kgt/kgt_spiel_bilder.py [Ergebnisordner]
+```
+
+Radiales Spiel, Ø170: H7/f7 = 0,022 bis 0,062 mm, H7/g6 = 0,007 bis 0,040 mm. 166 kN, sonst unverändert.
+
+![Spiel](bilder/bild16_spiel.png)
+
+| Spiel radial [mm] | 0,062 | 0,040 | 0,022 | 0,007 |
+|---|---|---|---|---|
+| Höchste Kugelkraft 0° [kN] / S₀ | 6,13 / 1,12 | 5,76 / 1,19 | 5,45 / 1,26 | 5,19 / 1,33 |
+| Höchste Kugelkraft 45° [kN] / S₀ | 4,92 / 1,40 | 4,67 / 1,47 | 4,44 / 1,55 | 4,30 / 1,60 |
+| Kippen 0° / 45° [mrad] | 0,72 / 1,10 | 0,55 / 0,88 | 0,41 / 0,69 | 0,31 / 0,53 |
+| Kontaktdruck 0°, Mittel über rund 25 mm [MPa] | 40 | 37 | 32 | 28 |
+
+- Das Ziel S₀ = 1,5 wird bei 45° ab rund 0,03 mm erreicht, in der Mitte mit keinem Spiel.
+- Restliches Kippen bei kleinem Spiel kommt aus der Nachgiebigkeit des Gehäuses. Mit starren Führungsbändern sind es
+  in der Mitte 4,46 kN.
+- Bei 45° entsteht mit kleinem Spiel zusätzlich Druck an der Kante der Zahnlücke (z = 73 mm, −46°), rechnerisch bis
+  204 MPa bei 0,007 mm. Der Wert gehört zu einem Knoten mit nur 4 mm² Fläche und ist stark netzabhängig.
+- Kraft mal Weg und Energiebilanz stimmen in allen Fällen auf 4·10⁻⁸ überein.
+- Nicht enthalten: Wärmedehnung, Formabweichung und Verzug der Bohrung, Schmierspalt. Sie begrenzen das Spiel nach unten.
+
+![Kugelkräfte](bilder/bild17_spiel_kugelkraefte.png)

@@ -58,6 +58,7 @@ def kennwerte(m, N, q, A):
         tr = w & (q[kn] > 1.0)
         aus[name] = dict(
             p_max=q[kn[i]], phi=phi[i], z=X[kn[i], 2], kraft_kN=N[w].sum()/1e3,
+            p_ende=q[kn[rand]].max(),
             p_20mm=max(N[rand & (np.abs(phi-v) < 1e-3)].sum()
                        / A[kn[rand & (np.abs(phi-v) < 1e-3)]].sum()
                        for v in phi[rand]),
