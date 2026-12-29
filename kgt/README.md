@@ -482,3 +482,83 @@ Radiales Spiel, Ø170: H7/f7 = 0,022 bis 0,062 mm, H7/g6 = 0,007 bis 0,040 mm. 1
 - Nicht enthalten: Wärmedehnung, Formabweichung und Verzug der Bohrung, Schmierspalt. Sie begrenzen das Spiel nach unten.
 
 ![Kugelkräfte](bilder/bild17_spiel_kugelkraefte.png)
+
+# Teil 6: Auslegung und Optimierung mit Vorgaben
+
+Verbindet die Auslegung (Kräfte, Verzahnung, Zahnfuß, Segmentwelle) mit den Modellen aus Teil 1 bis 5. Jede Größe ist
+entweder **Vorgabe** oder **frei** in einem Bereich.
+
+```
+python kgt/optimierung.py kgt/vorgaben.ini --nur-start                # nur die Vorgaben bewerten, rund 40 s
+python kgt/optimierung.py kgt/vorgaben.ini --ordner kgt/ergebnisse/opt   # suchen, rund 20 bis 30 min
+python kgt/optimierung.py --aus kgt/ergebnisse/opt/beste.json --fe 0 45  # mit FEM.py nachrechnen
+```
+
+## Schritt 1: Vorgaben (`vorgaben.ini`)
+
+```
+steigung = 17                  # Vorgabe
+modul    = 10 .. 13.5 / 0.25   # frei: von .. bis / Schrittweite
+```
+
+Im Abschnitt `[grenzen]` stehen die zulässigen Werte, in `[ziel]` entweder `festigkeit` (größte Auslastung minimieren)
+oder `bauraum` (Achsabstand und Kolbenlänge minimieren, alle Auslastungen höchstens 1). Alle Größen und ihre
+Standardwerte stehen in der Klasse `Auslegung` (`auslegung_modell.py`). Fertige Beispiele: `vorgaben_steigung.ini`,
+`vorgaben_gaenge.ini`.
+
+## Schritt 2: Schnelles Modell (`auslegung_modell.py`)
+
+| Nachweis | Modell | Annahme für den Grenzwert |
+|---|---|---|
+| Kugeln | Gleichgewicht in Mitte und am Anschlag: 3D-Kolbennetz, Spindel als Balken, Kugeln mit freiem Druckwinkel, Bohrung mit Spiel und Nachgiebigkeit des Gehäusenetzes | S₀ ≥ 1,5, 6,88 kN je Kugel bei S₀ = 1 |
+| Flanke | Hertz über den ganzen Lenkwinkel, Lastspitze 1,9 aus dem FE-Modell | 2400 MPa |
+| Zahnfuß | ebenes FE-Modell, 8-Knoten-Elemente, 1,1-fache Last | 500 MPa Zug |
+| Segmentwelle | Biegung und Torsion am Hals, ohne Kerbwirkung | 425 MPa |
+| Führung | Mittel über rund 25 mm am Kolbenende | 40 MPa |
+
+Die Zahnmaße (Kopf, Fuß, Ausrundungen) wachsen mit dem Modul und treffen bei m = 12 die 17-mm-Variante. Achsabstand,
+Gehäuselänge, Lagerabstand und k der Kugeln folgen aus den übrigen Größen.
+
+## Schritt 3: Suche (`optimierung.py`)
+
+Differential Evolution auf dem Raster der Schrittweiten. In der Suche ist der Kolben starr (rund 1 s je Variante), die
+Wirkung seiner Verformung auf die Kugelkraft beschreibt ein linearer Ansatz. Der Ansatz stammt aus einer Stichprobe mit
+elastischem Kolben und wird an den besten Varianten verbessert. Der ausgegebene Endwert ist immer mit elastischem Kolben
+gerechnet. Ausgabe: `bericht.md`, `optimierung.png`, `varianten.csv`, `beste.json`.
+
+## Schritt 4: Ergebnisse (Spiel 0,040 mm, Wand 11 mm)
+
+| | Start | A: nur Zahnform, D_pw, Kolbenlänge | B: zusätzlich Steigung | **D: zusätzlich Gänge** |
+|---|---|---|---|---|
+| Steigung / tragende Gänge | 17 / 5 | 17 / 5 | 20 / 5 | **17 / 7** |
+| Modul, α, x | 12, 19°, 0,71 | 10,75, 20,5°, 0,64 | 12, 18,5°, 0,78 | 11,25, 20,5°, 0,82 |
+| Zahnbreite / D_pw / Kolbenlänge [mm] | 115 / 45 / 274 | 118 / 52 / 334 | 112 / 53 / 324 | 121 / 46 / 314 |
+| Achsabstand [mm] | 117,4 | 118,1 | 133,1 | 117,9 |
+| Kugelkraft Mitte, schnelles Modell [kN] | 5,90 | 5,27 | 4,77 | 4,37 |
+| **Kugelkraft Mitte, FEM.py [kN] / S₀** | 5,76 / 1,19 | 5,56 / 1,24 | 4,94 / 1,39 | **4,65 / 1,48** |
+| Flankenpressung [MPa] | 2536 | 2493 | 2401 | 2234 |
+| Zug Zahnfuß Segment / Kolben [MPa] | 388 / 339 | 471 / 352 | 364 / 301 | 371 / 326 |
+| Größte Auslastung (schnelles Modell) | 1,29 | 1,15 | 1,04 | **0,95** |
+
+![Optimierung](bilder/bild18_optimierung.png)
+
+Kugelkraft bei 45° mit FEM.py, Variante D: 3,86 kN, S₀ = 1,78 (schnelles Modell 3,81 kN).
+
+## Schritt 5: Absicherung
+
+- Elastischer Kolben gegen FEM.py: Kugelkraft bei den nachgerechneten Fällen im Mittel 3 % zu niedrig, darum der
+  Zuschlag `k_modell` = 1,03. Danach liegt das Ergebnis der Optimierung noch 5 bis 6 % unter FEM.py. Eine Suche nutzt
+  Modellfehler aus, deshalb gehört die Nachrechnung mit FEM.py immer dazu.
+- Flankenpressung bei 0° aus der FE-Linienlast: 1745 gegen 1742 MPa (D), 1725 gegen 1796 MPa (A). Größtwert beim
+  Startentwurf 2536 gegen 2540 MPa.
+- Zahnfuß gegen die frühere 2D-Auslegung der 17-mm-Variante: Segment 388 gegen 379 MPa, Kolben 339 gegen 381 MPa (11 %
+  zu niedrig).
+- Kraft mal Weg gleich Energiebilanz in den FE-Rechnungen (Abweichung unter 6·10⁻⁸).
+
+## Grenzen
+
+- Die Grenzwerte sind Annahmen. Werkstoff, Wärmebehandlung und Lastkollektiv sind nicht festgelegt.
+- Nicht enthalten: Dauerfestigkeit, Bordsteinstoß, Lebensdauer des KGT, Reibung, Kugelrückführung, Knicken der Spindel,
+  Festigkeit von Gehäuse und Lagern.
+- Die Zahnbreite ist auf 1 mm unter der Kolbensehne begrenzt, Flankenkorrekturen fehlen.
+- Eine Suche findet eine gute, nicht nachweislich die beste Variante.

@@ -171,8 +171,8 @@ def polar(a, b, n):
     return np.column_stack([r*np.sin(w), r*np.cos(w)])
 
 
-def segmentwelle(p, phi):
-    """Netz der Segmentwelle in Weltkoordinaten beim Lenkwinkel phi [rad]."""
+def segment_profil(p, phi):
+    # 2D-Netz der drei Zaehne im mitdrehenden System, Kern bis welle_d/2
     rn = p.welle_d/2
     seiten, kontakt = {}, {}
     for zahn in (-1, 0, 1):
@@ -223,6 +223,15 @@ def segmentwelle(p, phi):
     t = np.linspace(0, 1, p.n_kranz+1)[:, None, None]
     N.block(innen[None]*(1-t)+g[None]*t)
     Pz, Vz = N.fertig()
+    return dict(P=Pz, V=Vz, w=w, g=g, flanken=flanken, kontakt=kontakt,
+                rn=rn)
+
+
+def segmentwelle(p, phi):
+    """Netz der Segmentwelle in Weltkoordinaten beim Lenkwinkel phi [rad]."""
+    q = segment_profil(p, phi)
+    Pz, Vz, w, g, rn = q['P'], q['V'], q['w'], q['g'], q['rn']
+    flanken, kontakt = q['flanken'], q['kontakt']
 
     # Welle: Kreisscheibe mit passenden Randknoten
     nz = len(w)-1
@@ -230,12 +239,37 @@ def segmentwelle(p, phi):
     m = max(12, int(np.ceil(rest/(20*GRAD))))
     while (nz+m) % 8:
         m += 1
-    wr = np.r_[w, w[-1]+rest*np.arange(1, m)/m]
+    a = 0.6
+
+    def guete(wr):
+        # kleinste Ecke der Vierecke im Blockkern (sin des Eckwinkels)
+        n = len(wr)//4
+        q = rn*a*np.column_stack([np.sin(wr), np.cos(wr)])
+        q = np.vstack([q, q[:1]])
+        G = coons(q[:n+1], q[2*n:3*n+1][::-1], q[3*n:4*n+1][::-1],
+                  q[n:2*n+1])
+        c = [G[:-1, :-1], G[:-1, 1:], G[1:, 1:], G[1:, :-1]]
+        aus = []
+        for i in range(4):
+            u, v = c[(i+1) % 4]-c[i], c[(i+3) % 4]-c[i]
+            aus.append((u[..., 0]*v[..., 1]-u[..., 1]*v[..., 0])
+                       / np.hypot(*np.moveaxis(u, -1, 0))
+                       / np.hypot(*np.moveaxis(v, -1, 0)))
+        aus = np.array(aus)
+        return max(aus.min(), (-aus).min())       # Umlaufsinn beliebig
+
+    # Ecken des Blockkerns: liegen die Knoten zu ungleich, Start verschieben
+    for k in range(4):
+        wr = np.r_[w, w[-1]+rest*np.arange(1, m+8*k)/(m+8*k)]
+        g_ = [guete(np.roll(wr, -j)) for j in range(len(wr)//4)]
+        if max(g_) > 0.02:
+            break
+    j = 0 if g_[0] > 0.02 else int(np.argmax(g_))
+    wr = np.roll(wr, -j)
     n = len(wr)//4
     ring = lambda r: r*np.column_stack([np.sin(wr), np.cos(wr)])
     N = Netz2D()
     zu = lambda q: np.vstack([q, q[:1]])
-    a = 0.6
     t = np.linspace(a, 1, p.n_ring_welle+1)[:, None, None]
     N.block(np.array([zu(ring(rn*float(q))) for q in t.ravel()]))
     q = zu(ring(rn*a))
@@ -275,8 +309,8 @@ def segmentwelle(p, phi):
 
 
 # -------------------------------------------------------------------- Kolben
-def kolben(p, s):
-    """Kolben mit drei Zahnluecken und Freiraum, Mitte bei z = s."""
+def kolben_profil(p):
+    # 2D-Netz (z, x) des Kolbens oberhalb der Trennebene x_schnitt
     T = np.pi*p.modul
     al = p.alpha*GRAD
     ta = np.tan(al)
@@ -340,6 +374,18 @@ def kolben(p, s):
     unten = np.column_stack([k[:, 0], np.full(len(k), xs)])
     N.block(np.array([unten*(1-a)+k*a for a in t]))
     P, V = N.fertig()
+    return dict(P=P, V=V, k=k, halb=halb, oben=oben, flanken=flanken, x0=x0,
+                xk=xk, T=T)
+
+
+def kolben(p, s):
+    """Kolben mit drei Zahnluecken und Freiraum, Mitte bei z = s."""
+    q = kolben_profil(p)
+    P, V, k, halb, oben = (q[i] for i in ('P', 'V', 'k', 'halb', 'oben'))
+    flanken, x0, xk, T = (q[i] for i in ('flanken', 'x0', 'xk', 'T'))
+    xs, R = p.x_schnitt, p.kolben_d/2
+    sp = lambda q: q*np.array([-1, 1])
+    vs = lambda q, z: q+np.array([z, 0.0])
 
     # Querrichtung: y = eta * halbe Sehne des Kolbenkreises
     ws = np.sqrt(R*R-xs*xs)
