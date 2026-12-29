@@ -15,7 +15,6 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'kgt'))
 
 pytest.importorskip('scipy')
 
@@ -25,18 +24,29 @@ from src_FEM.element.element_spring_groove import element_spring_groove, \
 from src_FEM.main.output_vtk import spring_force
 from src_FEM.main.read_inp import read_inp, InputError
 from src_FEM.main.structs import mat_param
-from kgt_modell import (Parameter, baue, kugeln, kugelkraefte, pruefe,
-                        schreibe_inp, werte_aus, rechne)
 
 K = 335000.
 A0 = 0.42
 GROOVE = [0., 0., 0., 0., 0., 1., 17.]
-KG = kugeln(Parameter(stellung=0.))
+R, D = 22.5, 10.5                     # pitch radius, ball diameter
 
 
-def ball(i, side=0):
-    a, b = KG['mitten'][side]
-    return np.array([a[i], b[i]]), KG['er'][i], KG['b'][i]
+def frame(i):
+    """Ball i of a ball screw: centre, radial direction and direction b,
+    which is perpendicular to the radius and to the groove."""
+    phi = np.radians(26.5*i)
+    gamma = np.arctan(GROOVE[6]/2/np.pi/R)
+    er = np.array([np.cos(phi), np.sin(phi), 0.])
+    et = np.array([-np.sin(phi), np.cos(phi), 0.])
+    b = np.cos(gamma)*np.array([0., 0., 1.])-np.sin(gamma)*et
+    return R*er+[0., 0., GROOVE[6]*phi/2/np.pi], er, b
+
+
+def ball(i, a0=A0):
+    """Centres of curvature of both grooves for a contact angle of 45 deg."""
+    M, er, b = frame(i)
+    h = a0/2*(er+b)/np.sqrt(2.)
+    return np.array([M+h, M-h]), er, b
 
 
 def spring(X, ue, delta_0=0., groove=GROOVE):
@@ -50,8 +60,9 @@ def spring(X, ue, delta_0=0., groove=GROOVE):
 
 def test_groove_direction():
     for i in (0, 20, 66):
-        s = np.cross(KG['b'][i], KG['er'][i])
-        assert groove_direction(KG['M'][i], GROOVE) == pytest.approx(s)
+        M, er, b = frame(i)
+        s = np.cross(b, er)
+        assert groove_direction(M, GROOVE) == pytest.approx(s)
     # lead 0: circle around the axis
     assert groove_direction([2., 0., 7.], GROOVE[:6]+[0.]) == pytest.approx(
         [0., 1., 0.])
@@ -100,10 +111,9 @@ def test_tangent_is_consistent():
 def test_limit_of_wide_grooves():
     # large groove radius: the angle stays constant, same result as *HERTZ
     from src_FEM.element.element_spring import element_spring
-    kg = kugeln(Parameter(stellung=0., schmiegung=500.))
-    X = np.array([kg['mitten'][0][0][7], kg['mitten'][0][1][7]])
-    Y = np.array([kg['federn'][0][0][7], kg['federn'][0][1][7]])
-    er, b = kg['er'][7], kg['b'][7]
+    X, er, b = ball(7, a0=999.*D)
+    M, t = frame(7)[0], (er+b)/np.sqrt(2.)
+    Y = np.array([M-D/2*t, M+D/2*t])            # contact points
     u = np.column_stack([np.zeros(3), -0.05*b-0.02*er])
     mat = mat_param()
     mat.Parameter = [0., K, 1.5]
@@ -149,28 +159,3 @@ def test_complete_calculation(tmp_path):
 def test_input_errors(tmp_path, kw, text):
     with pytest.raises(InputError, match=text):
         read_inp(model(tmp_path, **kw))
-
-
-def test_ball_screw(tmp_path):
-    erg = {}
-    for rille in ('fest', 'bogen'):
-        p = Parameter(lastfall='zahn', stellung=49., rille=rille,
-                      delta_0=0.001, el_axial=14., n_umfang=16)
-        m = baue(p)
-        pruefe(m)
-        inp = str(tmp_path/'k.inp')
-        schreibe_inp(m, inp)
-        u, r = rechne(m, inp, str(tmp_path))
-        e = erg[rille] = werte_aus(m, u, r['freac'])
-        # element and evaluation give the same ball forces
-        F = np.array([el.statVar[10] for el in r['elements'][-2*m['kg']['n']:]])
-        assert -F == pytest.approx(np.r_[e['Q1'], e['Q2']], abs=1e-3)
-        assert e['axialkraft_kN'] == pytest.approx(166., rel=1e-6)
-        assert e['spindelmoment_Nm'] == pytest.approx(e['soll_moment_Nm'],
-                                                      rel=1e-6)
-        assert e['kraft_mal_weg_J'] == pytest.approx(e['energiebilanz_J'],
-                                                     rel=1e-6)
-    w = np.array(erg['bogen']['druckwinkel_1'])
-    assert np.allclose(erg['fest']['druckwinkel_1'], 45.)
-    assert 45. < w.min() and w.max() < 60.
-    assert 0.85 < erg['bogen']['Q_max_kN']/erg['fest']['Q_max_kN'] < 1.0

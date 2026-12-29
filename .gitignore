@@ -4,4 +4,3 @@ results/
 *.vtu
 *.vtp
 .pytest_cache/
-kgt/ergebnisse/
