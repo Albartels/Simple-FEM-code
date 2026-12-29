@@ -15,7 +15,7 @@ import numpy as np
 # self defined module
 from src_FEM.main.create_unstructuredgrid_vtk import *
 
-def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
+def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
         X1,elements,fsur,fvol,fdyn,freac,u,fcont=None,ftie=None,rot=None):
     
     # in this routine only writing data into files
@@ -120,12 +120,22 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
                 elements[iel].statVar[3],elements[iel].statVar[4],
                 elements[iel].statVar[5],elements[iel].statVar[6],
                 elements[iel].statVar[7],elements[iel].statVar[8])   
+    # axial force of trusses and springs (tension > 0, zero for all other
+    # elements), only written if these elements are used
+    axial=any(elements[iel].mat.Element_type in [3,4] for iel in range(nel))
+    if axial:
+        axial_data=vtk.vtkDoubleArray()
+        axial_data.SetName('Axial_Force')
+        axial_data.SetNumberOfComponents(1)
+        for iel in range(nel):
+            axial_data.InsertNextValue(elements[iel].statVar[10]
+                if elements[iel].mat.Element_type in [3,4] else 0.0)
     ### end cell data
     
     
     # writing into unstructured grid
     unstructuredGrid=vtk.vtkUnstructuredGrid()
-    create_unstructuredgrid_vtk(ndm,nen,nel,nnp,X1,elements,
+    create_unstructuredgrid_vtk(ndm,nel,nnp,X1,elements,
                                 unstructuredGrid)
     unstructuredGrid.GetFieldData().AddArray(ttime)
     unstructuredGrid.GetPointData().AddArray(u_data)
@@ -147,6 +157,8 @@ def output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,step,time,
     unstructuredGrid.GetCellData().AddArray(mat_data)
     unstructuredGrid.GetCellData().AddArray(volume_data)
     unstructuredGrid.GetCellData().AddArray(stress_data)
+    if axial:
+        unstructuredGrid.GetCellData().AddArray(axial_data)
 
 
     # writing to .vtk file in XML format

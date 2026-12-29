@@ -16,6 +16,11 @@ import numpy as np
 import sys
 
 
+# limit of the estimated condition number (diagonally scaled matrix) for the
+# warning of a nearly singular system
+COND_LIMIT=1.0e12
+
+
 def check_and_solve(KFF,rsdF,dofs,name):
     # solve KFF duF = rsdF with readable error messages for dofs without
     # stiffness (e.g. unconnected nodes, rotations of a reference node,
@@ -28,7 +33,13 @@ def check_and_solve(KFF,rsdF,dofs,name):
                  'a coupling' %(', '.join(name(dofs[ii]) for ii in zero[:5]),
                                 ' ...' if len(zero)>5 else ''))
     try:
-        duF=np.linalg.solve(KFF,rsdF)
+        # second right hand side: random vector to estimate the condition
+        # number (round-off can hide a singular matrix, e.g. a joint of
+        # trusses which all lie in one inclined plane)
+        scale=np.sqrt(diag)
+        test=np.random.default_rng(0).standard_normal(len(rsdF))
+        sol=np.linalg.solve(KFF,np.column_stack([rsdF,scale*test]))
+        duF=sol[:,0]
     except np.linalg.LinAlgError:
         sys.exit('Error: singular stiffness matrix: the model is not '
                  'sufficiently supported (rigid body motion), check the '
@@ -37,6 +48,12 @@ def check_and_solve(KFF,rsdF,dofs,name):
     if not np.all(np.isfinite(duF)):
         sys.exit('Error: no finite solution, check boundary conditions and '
                  'constraints')
+    vec=scale*sol[:,1]
+    if np.linalg.norm(vec)>COND_LIMIT*np.linalg.norm(test):
+        print('Warning: stiffness matrix is nearly singular, the solution '
+              'can be wrong: check the supports, largest movement at %s '
+              '(trusses only have axial stiffness)'
+              %name(dofs[int(np.argmax(np.abs(vec)))]))
     return duF
 
 

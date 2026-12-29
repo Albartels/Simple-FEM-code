@@ -7,23 +7,26 @@
 # coded by abartels
 ###############################################################################
 
+import sys
 import numpy as np
 
 # self defined elements
 from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
+from src_FEM.element.element_truss import element_truss
+from src_FEM.element.element_spring import element_spring
 
-def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
+def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K):
-    
-    # initialization of force vectors and matrices on element level
-    finte=np.zeros(ndf*nen)
-    fvole=np.zeros(ndf*nen)
-    fdyne=np.zeros(ndf*nen)
-    Ke=np.zeros((ndf*nen,ndf*nen))
     
     # loop over all elements
     for e in range(nel):
+        
+        # the element types can be different: number of nodes, Gauss points
+        # and state variables of element e
+        nen=elements[e].nen
+        nqp=elements[e].nqp
+        nst=elements[e].nst
         
         # gdof list: list of global degree's of freedom for element e
         # already stored in elements[e].edof -->> now in vector
@@ -49,8 +52,23 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
                     elements[e].mat,b_vec,elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
+        elif elements[e].mat.Element_type==3:
+            
+            [fvole,fdyne,finte,Ke]=element_truss(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec,elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==4:
+            
+            [fvole,fdyne,finte,Ke]=element_spring(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec,elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
         else:
-            print('element type:',' not defined - check input!')
+            sys.exit('Error: element type %s not defined - check input!'
+                     %elements[e].mat.Element_type)
             
             
         # assembling of element force vectors

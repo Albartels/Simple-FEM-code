@@ -1,0 +1,76 @@
+*HEADING
+block (C3D8) with four reinforcement bars (T3D2) along its edges, tension in x
+** combined element types: the bars use the nodes of the block
+** analytical solution (nu=0 for the block: uniaxial stress state):
+**   strain       eps = u/L = 0.004/4 = 0.001
+**   block        sig = 30000*0.001  =  30   (area 1)
+**   bars         sig = 200000*0.001 = 200   (area 0.01 each)
+**   total force  F   = 30*1+4*200*0.01 = 38
+*NODE
+1, 0, 0, 0
+2, 1, 0, 0
+3, 2, 0, 0
+4, 3, 0, 0
+5, 4, 0, 0
+6, 0, 1, 0
+7, 1, 1, 0
+8, 2, 1, 0
+9, 3, 1, 0
+10, 4, 1, 0
+11, 0, 0, 1
+12, 1, 0, 1
+13, 2, 0, 1
+14, 3, 0, 1
+15, 4, 0, 1
+16, 0, 1, 1
+17, 1, 1, 1
+18, 2, 1, 1
+19, 3, 1, 1
+20, 4, 1, 1
+*ELEMENT, TYPE=C3D8, ELSET=BLOCK
+1, 1, 2, 7, 6, 11, 12, 17, 16
+2, 2, 3, 8, 7, 12, 13, 18, 17
+3, 3, 4, 9, 8, 13, 14, 19, 18
+4, 4, 5, 10, 9, 14, 15, 20, 19
+*ELEMENT, TYPE=T3D2, ELSET=BARS
+101, 1, 2
+102, 2, 3
+103, 3, 4
+104, 4, 5
+105, 11, 12
+106, 12, 13
+107, 13, 14
+108, 14, 15
+109, 6, 7
+110, 7, 8
+111, 8, 9
+112, 9, 10
+113, 16, 17
+114, 17, 18
+115, 18, 19
+116, 19, 20
+*NSET, NSET=LEFT
+1, 6, 11, 16
+*NSET, NSET=RIGHT
+5, 10, 15, 20
+*MATERIAL, NAME=CONCRETE
+*ELASTIC
+30000., 0.
+*MATERIAL, NAME=STEEL
+*ELASTIC
+200000., 0.3
+*SOLID SECTION, ELSET=BLOCK, MATERIAL=CONCRETE
+*SOLID SECTION, ELSET=BARS, MATERIAL=STEEL
+0.01
+*BOUNDARY
+LEFT, 1, 1
+1, 2, 3
+6, 3, 3
+*STEP, INC=2
+*STATIC
+0.5, 1.0
+*SOLVER CONTROLS
+10, 1e-7
+*BOUNDARY
+RIGHT, 1, 1, 0.004
+*END STEP

@@ -9,6 +9,8 @@
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
 #    solveparameter,contactparameter,ties,couplings)
+# nst, nen, nqp and connectivity: lists with one entry per element, because
+# different element types can be combined in one model
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -28,14 +30,23 @@
 #                               element, node_1, ..., node_nen
 #       type: T1D2  2-node truss in 1d                  (no Abaqus type)
 #             CPE4  4-node plane strain quadrilateral
+#             T3D2  2-node truss in 3d
 #             C3D8  8-node hexahedron
+#       different element types can be combined in one model, if they have
+#       the same dimension (T3D2 and C3D8)
 #   *NSET, NSET=name [, GENERATE]       nodes / node sets  or  start,end,inc
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
 #   *ELASTIC                    E [, nu]
+#   *HERTZ                      delta_0, k [, n]        (no Abaqus keyword)
+#                               force law of a spring (T3D2), e.g. a ball:
+#                               F = k (delta+delta_0)^n, compression only
+#                               delta_0: >0 preload, <0 clearance
+#                               n: exponent (default 1.5: Hertz)
 #   *SOLID SECTION, ELSET=name, MATERIAL=name
 #                               optional data line: cross section area
-#                               (required for truss elements T1D2)
+#                               (required for truss elements T1D2, T3D2,
+#                               not used for springs with *HERTZ)
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one step):
@@ -137,9 +148,16 @@ from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
 ELEMENT_TYPES={
     'T1D2':{'ndm':1,'nen':2,'nqp':1,'nst':2,'Element_type':2},
+    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':12,'Element_type':3},
     'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
     'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
 }
+
+# truss elements: the section needs the cross section area
+TRUSS_TYPES=['T1D2','T3D2']
+
+# Element_type of T3D2 elements with the force law *HERTZ (springs)
+SPRING_TYPE=4
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -423,6 +441,22 @@ def read_model(blocks):
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
 
+        elif kw=='HERTZ':
+            if current_material is None:
+                b.error('*HERTZ outside of *MATERIAL')
+            d,l=first_data(b)
+            if len(b.data)>1 or len(d) not in [2,3]:
+                b.error('*HERTZ needs one data line: delta_0, k [, exponent '
+                        'n]',l)
+            delta_0=to_float(b,d[0],l)
+            k=to_float(b,d[1],l)
+            n=to_float(b,d[2],l) if len(d)>2 else 1.5
+            if k<=0.0:
+                b.error('stiffness k has to be positive',l)
+            if n<1.0:
+                b.error('exponent n has to be >= 1',l)
+            model.materials[current_material]['HERTZ']=[delta_0,k,n]
+
         elif kw=='SOLID SECTION':
             elset=require(b,'ELSET').upper()
             material=require(b,'MATERIAL').upper()
@@ -497,7 +531,10 @@ def read_model(blocks):
                 if len(d)<3 or d[1].upper() not in ['BX','BY','BZ']:
                     b.error('*DLOAD needs: elset, BX|BY|BZ, value',l)
                 # body force vector is global in the code
-                element_list(model,b,[d[0]],l)
+                loaded=element_list(model,b,[d[0]],l)
+                if len(set(loaded))<len(model.elements):
+                    print('Warning: *DLOAD on %s: the body force acts on all '
+                          'elements of the model' %d[0])
                 comp=['BX','BY','BZ'].index(d[1].upper())
                 model.body_force.append((comp,to_float(b,d[2],l)))
 
@@ -717,15 +754,21 @@ def read_inp(filename):
     if len(model.elements)==0:
         raise InputError('%s: no elements defined' %filename)
 
-    # element type: only one type per model
-    etypes=set(model.elements[e][0] for e in model.element_order)
-    if len(etypes)>1:
-        raise InputError('%s: only one element type per model supported, '
-                         'found %s' %(filename,', '.join(sorted(etypes))))
-    etype=etypes.pop()
-    props=ELEMENT_TYPES[etype]
-    ndm=props['ndm']; nen=props['nen']; nqp=props['nqp']; nst=props['nst']
+    # element types: several types per model are possible, if they have the
+    # same dimension; nen, nqp, nst: one entry per element
+    etypes=sorted(set(model.elements[e][0] for e in model.element_order))
+    ndms=set(ELEMENT_TYPES[t]['ndm'] for t in etypes)
+    if len(ndms)>1:
+        raise InputError('%s: element types of different dimension can not be '
+                         'combined: %s' %(filename,', '.join(
+                         '%s (%id)' %(t,ELEMENT_TYPES[t]['ndm'])
+                         for t in etypes)))
+    ndm=ndms.pop()
     ndf=ndm
+    props=[ELEMENT_TYPES[model.elements[e][0]] for e in model.element_order]
+    nen=[p['nen'] for p in props]
+    nqp=[p['nqp'] for p in props]
+    nst=[p['nst'] for p in props]
 
     # nodes: internal numbering 1..nnp in order of appearance
     node_id={n:ii+1 for ii,n in enumerate(model.node_order)}
@@ -735,40 +778,58 @@ def read_inp(filename):
         coor=model.nodes[n]
         if len(coor)<ndm:
             raise InputError('%s: node %i needs %i coordinates for %s'
-                             %(filename,n,ndm,etype))
+                             %(filename,n,ndm,', '.join(etypes)))
         X1[node_id[n]-1,:]=coor[:ndm]
 
     # elements and connectivity
     el_id={e:ii+1 for ii,e in enumerate(model.element_order)}
     nel=len(model.element_order)
-    connectivity=np.array([[node_id[n] for n in model.elements[e][1]]
-                           for e in model.element_order]).astype(int)
+    connectivity=[[node_id[n] for n in model.elements[e][1]]
+                  for e in model.element_order]
 
-    # materials: one material entry per section
+    # materials: one material entry per section and element formulation
+    # (a section can contain different element types)
     # material[m]=[Mat_number,Element_type,parameter...]
     if len(model.sections)==0:
         raise InputError('%s: no *SOLID SECTION defined' %filename)
-    nmat=len(model.sections)
-    nparts=nmat
+    nparts=len(model.sections)
     material=[]
     material_number=[0]*nel
     for m,(elset,matname,area,b) in enumerate(model.sections):
-        if matname not in model.materials or \
-                'E' not in model.materials[matname]:
-            b.error('material %s (with *ELASTIC) not defined' %matname)
-        mat=model.materials[matname]
-        if etype=='T1D2':
-            if area is None:
-                b.error('truss elements need the cross section area as '
-                        'data line')
-            parameter=[mat['E'],area]
-        else:
-            parameter=[mat['E'],mat['nu']]
-        material.append([m+1,props['Element_type']]+parameter)
+        mat=model.materials.get(matname,{})
+        if 'E' not in mat and 'HERTZ' not in mat:
+            b.error('material %s (with *ELASTIC or *HERTZ) not defined'
+                    %matname)
+        if 'E' in mat and 'HERTZ' in mat:
+            b.error('material %s: only one of *ELASTIC and *HERTZ is '
+                    'possible' %matname)
+        entry={}    # Element_type -->> number of the material entry
         for e in model.elsets[elset]:
             if material_number[el_id[e]-1]!=0:
                 b.error('element %i is assigned to two sections' %e)
-            material_number[el_id[e]-1]=m+1
+            etype=model.elements[e][0]
+            formulation=ELEMENT_TYPES[etype]['Element_type']
+            if 'HERTZ' in mat:
+                if etype!='T3D2':
+                    b.error('material %s: *HERTZ is only possible for T3D2 '
+                            'elements, element %i is %s' %(matname,e,etype))
+                formulation=SPRING_TYPE
+            if formulation not in entry:
+                if formulation==SPRING_TYPE:
+                    parameter=mat['HERTZ']
+                elif etype in TRUSS_TYPES:
+                    if area is None:
+                        b.error('truss elements need the cross section area '
+                                'as data line')
+                    if area<=0.0:
+                        b.error('the cross section area has to be positive')
+                    parameter=[mat['E'],area]
+                else:
+                    parameter=[mat['E'],mat['nu']]
+                material.append([m+1,formulation]+parameter)
+                entry[formulation]=len(material)
+            material_number[el_id[e]-1]=entry[formulation]
+    nmat=len(material)
     missing=[model.element_order[ii] for ii in range(nel)
              if material_number[ii]==0]
     if missing:
