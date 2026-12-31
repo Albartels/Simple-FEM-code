@@ -19,6 +19,9 @@
 #                     cross section), 10: axial force (tension > 0),
 #                     11: compression delta+delta_0 (<0: gap)
 #
+# Balls in circular grooves, contact angle depends on the load: see
+# element_spring_groove.py (*HERTZ, TYPE=GROOVE)
+#
 # coded by abartels
 ###############################################################################
 

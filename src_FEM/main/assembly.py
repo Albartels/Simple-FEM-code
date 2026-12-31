@@ -4,17 +4,23 @@
 # Assembly of all element rhs (finte,fvole,fdyne) and stiffnesses (Ke).
 # New element routines should be added here using a new Element_type
 #
+# K: dense numpy matrix [nall x nall] or SparseAssembler (sparse_matrix.py),
+# in the latter case the element matrices are collected as triplets.
+#
 # coded by abartels
 ###############################################################################
 
 import sys
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 # self defined elements
 from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
 from src_FEM.element.element_truss import element_truss
 from src_FEM.element.element_spring import element_spring
+from src_FEM.element.element_spring_groove import element_spring_groove
 
 def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K):
@@ -67,6 +73,13 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                     elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
+        elif elements[e].mat.Element_type==5:
+            
+            [fvole,fdyne,finte,Ke]=element_spring_groove(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
         else:
             sys.exit('Error: element type %s not defined - check input!'
                      %elements[e].mat.Element_type)
@@ -78,6 +91,6 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
         fdyn[gdof]+=fdyne
         
         # assembly of element stiffness Ke into global stiffness K
-        K[np.ix_(gdof,gdof)]+=Ke
-    
+        add_to_matrix(K,gdof,Ke)
+
     return 0

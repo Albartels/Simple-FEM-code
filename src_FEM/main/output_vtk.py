@@ -15,6 +15,19 @@ import numpy as np
 # self defined module
 from src_FEM.main.create_unstructuredgrid_vtk import *
 
+def spring_force(element):
+    # force vector of a spring (material law *HERTZ) acting on its second
+    # node, the first node gets the opposite force:
+    #   f_2 = F t = -N t,  t = (X_2-X_1)/L,  N: axial force (tension > 0)
+    # groove springs (*HERTZ, TYPE=GROOVE): the direction depends on the
+    # displacements, the element stores the vector
+    if getattr(getattr(element,'mat',None),'Element_type',4)==5:
+        return np.array(element.statVar[12:15],dtype=float)
+    dX=np.array(element.Xe,dtype=float)
+    t=dX[:,1]-dX[:,0]
+    return -element.statVar[10]*t/np.linalg.norm(t)
+
+
 def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
         X1,elements,fsur,fvol,fdyn,freac,u,fcont=None,ftie=None,rot=None):
     
@@ -122,14 +135,27 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
                 elements[iel].statVar[7],elements[iel].statVar[8])   
     # axial force of trusses and springs (tension > 0, zero for all other
     # elements), only written if these elements are used
-    axial=any(elements[iel].mat.Element_type in [3,4] for iel in range(nel))
+    axial=any(elements[iel].mat.Element_type in [3,4,5] for iel in range(nel))
     if axial:
         axial_data=vtk.vtkDoubleArray()
         axial_data.SetName('Axial_Force')
         axial_data.SetNumberOfComponents(1)
         for iel in range(nel):
             axial_data.InsertNextValue(elements[iel].statVar[10]
-                if elements[iel].mat.Element_type in [3,4] else 0.0)
+                if elements[iel].mat.Element_type in [3,4,5] else 0.0)
+    # force vector of the springs (zero for all other elements), only written
+    # if springs are used
+    springs=any(elements[iel].mat.Element_type in [4,5] for iel in range(nel))
+    if springs:
+        spring_data=vtk.vtkDoubleArray()
+        spring_data.SetName('Spring_Force')
+        spring_data.SetNumberOfComponents(3)
+        for iel in range(nel):
+            if elements[iel].mat.Element_type in [4,5]:
+                f=spring_force(elements[iel])
+                spring_data.InsertNextTuple3(f[0],f[1],f[2])
+            else:
+                spring_data.InsertNextTuple3(0.0,0.0,0.0)
     ### end cell data
     
     
@@ -159,6 +185,8 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
     unstructuredGrid.GetCellData().AddArray(stress_data)
     if axial:
         unstructuredGrid.GetCellData().AddArray(axial_data)
+    if springs:
+        unstructuredGrid.GetCellData().AddArray(spring_data)
 
 
     # writing to .vtk file in XML format

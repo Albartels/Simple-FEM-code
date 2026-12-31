@@ -61,6 +61,8 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
@@ -516,7 +518,7 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         for nn in loc:
             gd[li(nn)]=dofs(nn)
         fcont[gd]+=f
-        K[np.ix_(gd,gd)]+=Kj
+        add_to_matrix(K,gd,Kj)
         if mu>0.0 and limit is not None:
             contact.limiter.append((list(gd),)+limit)
 

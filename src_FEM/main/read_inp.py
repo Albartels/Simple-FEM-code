@@ -44,6 +44,10 @@
 #                               F = k (delta+delta_0)^n, compression only
 #                               delta_0: >0 preload, <0 clearance
 #                               n: exponent (default 1.5: Hertz)
+#       TYPE=GROOVE             the nodes are the centres of curvature of the
+#                               two grooves, the contact angle follows the
+#                               displacements. Second data line: axis point
+#                               (x, y, z), axis direction (x, y, z), lead
 #   *SOLID SECTION, ELSET=name, MATERIAL=name
 #                               optional data line: cross section area
 #                               (required for truss elements T1D2, T3D2,
@@ -149,7 +153,7 @@ from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
 ELEMENT_TYPES={
     'T1D2':{'ndm':1,'nen':2,'nqp':1,'nst':2,'Element_type':2},
-    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':12,'Element_type':3},
+    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':15,'Element_type':3},
     'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
     'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
 }
@@ -159,6 +163,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 
 # Element_type of T3D2 elements with the force law *HERTZ (springs)
 SPRING_TYPE=4
+# with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
+GROOVE_TYPE=5
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -446,9 +452,15 @@ def read_model(blocks):
             if current_material is None:
                 b.error('*HERTZ outside of *MATERIAL')
             d,l=first_data(b)
-            if len(b.data)>1 or len(d) not in [2,3]:
+            typ=b.params.get('TYPE','FIXED')
+            typ=str(typ).upper()
+            if typ not in ['FIXED','GROOVE']:
+                b.error('*HERTZ: TYPE=%s unknown (FIXED or GROOVE)' %typ)
+            if len(b.data)!=(2 if typ=='GROOVE' else 1) or \
+                    len(d) not in [2,3]:
                 b.error('*HERTZ needs one data line: delta_0, k [, exponent '
-                        'n]',l)
+                        'n], with TYPE=GROOVE a second one: axis point, '
+                        'axis direction, lead',l)
             delta_0=to_float(b,d[0],l)
             k=to_float(b,d[1],l)
             n=to_float(b,d[2],l) if len(d)>2 else 1.5
@@ -456,7 +468,15 @@ def read_model(blocks):
                 b.error('stiffness k has to be positive',l)
             if n<1.0:
                 b.error('exponent n has to be >= 1',l)
-            model.materials[current_material]['HERTZ']=[delta_0,k,n]
+            groove=[]
+            if typ=='GROOVE':
+                d,l=b.data[1]
+                groove=[to_float(b,v,l) for v in d]
+                if len(groove)!=7 or not any(groove[3:6]):
+                    b.error('*HERTZ, TYPE=GROOVE: the second data line needs '
+                            '7 values: axis point (3), axis direction (3), '
+                            'lead',l)
+            model.materials[current_material]['HERTZ']=[delta_0,k,n]+groove
 
         elif kw=='SOLID SECTION':
             elset=require(b,'ELSET').upper()
@@ -811,9 +831,10 @@ def read_inp(filename):
                 if etype!='T3D2':
                     b.error('material %s: *HERTZ is only possible for T3D2 '
                             'elements, element %i is %s' %(matname,e,etype))
-                formulation=SPRING_TYPE
+                formulation=GROOVE_TYPE if len(mat['HERTZ'])>3 \
+                    else SPRING_TYPE
             if formulation not in entry:
-                if formulation==SPRING_TYPE:
+                if formulation in [SPRING_TYPE,GROOVE_TYPE]:
                     parameter=mat['HERTZ']
                 elif etype in TRUSS_TYPES:
                     if area is None:
