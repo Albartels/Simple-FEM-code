@@ -517,18 +517,20 @@ and $(1,2)$, the triplets $(1,1,k)$ of the first and $(1,1,k)$ of the second
 element are stored separately and become $K_{11}=2k$ in `tocsr()`.
 
 The sparse storage changes the storage and the solution, **not** the element
-loop. Times per Newton iteration for a 2D block (3200 CPE4 elements, 6642
-dofs):
+loop. Times for one assembly and one solution, 2D block (3200 CPE4 elements,
+6642 dofs):
 
 | | Element loop and contact | Solution |
 |---|---|---|
-| dense matrix, tensor notation | 2.9 s | 0.82 s |
-| sparse matrix, tensor notation | 3.0 s | 0.02 s |
-| sparse matrix, Voigt notation | 0.42 s | 0.02 s |
+| dense matrix, tensor notation | 2.9 s | 1.6 s |
+| sparse matrix, tensor notation | 3.0 s | 0.05 s |
+| sparse matrix, Voigt notation | 0.42 s | 0.05 s |
 
 With the sparse solver the element loop dominates the computing time, which
 is why the Voigt version of the element (Section 2.3) is worthwhile for larger
-models. (Times measured on one computer; only the ratios are meaningful.)
+models. (Times measured on one computer; only the ratios are meaningful. They
+can be repeated with `python benchmarks/bench_2d.py 40 --dense`, the element
+times of Section 2.3 with `python benchmarks/bench_2d.py --element`.)
 
 A dense `numpy` matrix is still accepted by `add_to_matrix` and by the solver;
 the tests use it to compare both.
