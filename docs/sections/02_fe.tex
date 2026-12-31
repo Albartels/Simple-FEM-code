@@ -1,0 +1,378 @@
+%==============================================================================
+\section{FE Discretization and Assembly}\label{sec:fe}
+
+\subsection{Isoparametric concept and shape functions}\label{sec:iso}
+
+Geometry and displacements are interpolated with the same shape functions:
+\begin{equation}
+  \ve X(\te\xi)=\sum_{A=1}^{n_{en}}N_A(\te\xi)\,\ve X_A,\qquad
+  \ve u^h(\te\xi)=\sum_{A=1}^{n_{en}}N_A(\te\xi)\,\ve u_A,\qquad
+  \te\xi\in[-1,1]^{n_{dm}}.
+\end{equation}
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+Element type & \code{ndm} & \code{nen} & Shape functions $N_A$ & \code{nqp}\\
+\midrule
+T1D2 (truss) & 1 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
+CPE4 (plane strain) & 2 & 4 & $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ & $4=2\times2$\\
+C3D8 (hexahedron) & 3 & 8 & $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ & $8=2\times2\times2$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Node order in the parent element: counter-clockwise
+$(-1,-1),(1,-1),(1,1),(-1,1)$; for the hexahedron first the bottom
+($\zeta=-1$), then the top face.
+
+\textbf{Jacobian and gradients:}
+\begin{equation}
+  J_{ij}=\frac{\partial X_i}{\partial\xi_j}=\sum_A X_{iA}\frac{\partial N_A}{\partial\xi_j},\qquad
+  \frac{\partial N_A}{\partial X_j}=\frac{\partial N_A}{\partial\xi_k}\,(J^{-1})_{kj},\qquad
+  \dd V=\det\ve J\dd\xi.
+\end{equation}
+For $\det\ve J\le0$ (distorted element) the program stops.
+
+\textbf{Displacement gradient and strain at a Gauss point:}
+\begin{equation}
+  (\nabla\ve u^h)_{ij}=\sum_A u_{iA}\frac{\partial N_A}{\partial X_j},\qquad
+  \te\varepsilon^h=\sym(\nabla\ve u^h).
+\end{equation}
+
+\subsection{Numerical integration (Gauss-Legendre)}\label{sec:gauss}
+
+\begin{equation}
+  \int_{\Omega_e}f\dd V\approx\sum_{q=1}^{n_{qp}}f(\te\xi_q)\,\det\ve J(\te\xi_q)\,w_q
+\end{equation}
+\begin{itemize}[itemsep=0pt]
+\item 1D: 1 point, $\xi=0$, $w=2$ (exact for the linear element);
+\item 2D: $2\times2$ points $(\pm1/\sqrt3,\pm1/\sqrt3)$, $w=1$ (full integration);
+\item 3D: $2\times2\times2$ points, $w=1$;
+\item 2D with \code{nqp=1} (origin, $w=4$) is available but not used by any
+  element type.
+\end{itemize}
+Higher-order rules are used for the mortar integration of the ties (3-point
+Gauss rule on lines, 7-point rule on triangles, exact up to degree~5).
+
+\subsection{Element vectors and element stiffness}\label{sec:elem}
+
+Inserting the interpolation into the weak form gives for every element (sign
+convention of the code: the internal force is stored with a \emph{negative}
+sign):
+\begin{align}
+  \ve f^{int}_{e,A}&=-\int_{\Omega_e}\te\sigma\,\nabla N_A\dd V
+  &&\Big(f^{int}_{e,Ai}=-\int_{\Omega_e}\sigma_{ij}N_{A,j}\dd V\Big),\\
+  \ve f^{vol}_{e,A}&=\int_{\Omega_e}N_A\,\ve b\dd V,\\
+  \ve K_{e,AB}&=\int_{\Omega_e}\nabla N_A\cdot\Cbb\cdot\nabla N_B\dd V
+  &&\Big(K_{e,AiBj}=\int_{\Omega_e}N_{A,k}\,\Cbb_{ikjl}\,N_{B,l}\dd V\Big).
+\end{align}
+For the truss: $\dd V=A\dd X$,
+$f^{int}_{e,A}=-\int\sigma N_{A,X}A\dd X$,
+$K_{e,AB}=\int N_{A,X}EN_{B,X}A\dd X$.
+
+In addition, the element stores the volume-averaged stress and the element
+volume in \code{statVar} (for the output):
+\begin{equation}
+  \bar{\te\sigma}_e=\frac1{V_e}\sum_q\te\sigma(\te\xi_q)\dd V_q,\qquad V_e=\sum_q\dd V_q.
+\end{equation}
+Local dof order: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, i.e.\ index
+\code{aa*ndm+i} for node \code{aa}, direction \code{i}.
+
+\subsection{Assembly}\label{sec:assembly}
+
+Global dof (0-based) of node $A$ (1-based) in direction $i$:
+\begin{equation}
+  \text{gdof}(A,i)=(A-1)\,n_{df}+(i-1).
+\end{equation}
+The incidence (\code{elements[e].edof}) maps local to global dofs. The
+assembly is the sum over all elements
+\begin{equation}
+  \ve f^{int}=\Assem_{e=1}^{n_{el}}\ve f^{int}_e,\qquad
+  \ve f^{vol}=\Assem_{e=1}^{n_{el}}\ve f^{vol}_e,\qquad
+  \ve K=\Assem_{e=1}^{n_{el}}\ve K_e,
+\end{equation}
+in the code \code{fint[gdof] += finte} and \code{K[np.ix\_(gdof,gdof)] += Ke}.
+The contact elements are added to the same global quantities \code{fcont} and
+\code{K} after the element loop. The matrices are dense (\code{numpy}), which
+is sufficient for the small test examples.
+
+Rotational dofs of coupling reference nodes are appended at the \emph{end} of
+the global vector (index $\ge n_{df}n_{np}$), since the continuum elements have
+no rotations.
+
+\subsection{Residual, Newton-Raphson method and load increments}\label{sec:newton}
+
+Residual and tangent:
+\begin{equation}
+  \ve R(\ve u)=\ve f^{int}(\ve u)+\ve f^{vol}+\ve f^{sur}(t)+\ve f^{dyn}+\ve f^{cont}(\ve u),\qquad
+  \ve K=-\frac{\partial\ve R}{\partial\ve u}=\ve K^{mat}+\ve K^{cont}.
+\end{equation}
+(\code{fint} is already negative, \code{fsur} are the nodal loads \code{*CLOAD}.)
+
+\textbf{Load steps:} $t_n=n\,\Delta t$, $n=1,\dots,\min(\text{maxstep},\,t_{end}/\Delta t)$.
+At the beginning of every increment:
+\begin{enumerate}[itemsep=0pt]
+\item $\lambda_n=\lambda(t_n)$ from the load curve;
+\item $\ve f^{sur}=\lambda_n\hat{\ve F}$, $\ve u_D=\lambda_n\hat{\ve u}$
+  (Dirichlet values are set directly);
+\item set the dependent dofs consistently: $\ve u_s=\ve C\ve u_m$.
+\end{enumerate}
+
+\textbf{Newton iteration} (until $\norm{\ve R_F}_2\le$ \code{tol} or \code{maxiter}):
+\begin{equation}
+  \ve K_{FF}^{(k)}\,\Delta\ve u_F=\ve R_F^{(k)},\qquad
+  \ve u_F^{(k+1)}=\ve u_F^{(k)}+\alpha\,\Delta\ve u_F,
+\end{equation}
+with $F$ = free dofs (all dofs without Dirichlet condition). The Dirichlet
+dofs are removed from the system of equations, since their values are already
+set at the beginning of the increment. Without contact, the problem is linear
+and converges in one iteration. The step length is $\alpha=1$, except with
+friction (Section~\ref{sec:stab}).
+
+After convergence: $\ve u_n\leftarrow\ve u$ (\code{u[:,1]=u[:,0]}); state
+variables and friction anchor points are committed.
+
+\textbf{Reaction forces} at the Dirichlet dofs:
+\begin{equation}
+  \ve f^{reac}_D=-\ve R_D=-\big(\ve f^{int}+\ve f^{vol}+\ve f^{sur}+\ve f^{dyn}+\ve f^{cont}\big)_D.
+\end{equation}
+The system of equations is solved with \code{numpy.linalg.solve}; beforehand
+it is checked whether dofs without stiffness exist (e.g.\ unconnected nodes or
+rotations that are not coupled) and whether the system is singular (rigid
+body motion).
+
+\subsection{Penalty contact with a rigid body}\label{sec:rigid}
+
+For every slave node $A$ with $\ve x_A=\ve X_A+\ve u_A$ and $g_N<0$ (active),
+$\Pi_c=\tfrac12\epsilon_N g_N^2$ gives
+\begin{equation}
+  \ve f^{cont}_A=-\epsilon_N\,g_N\,\ve n,\qquad
+  \ve K^{cont}_{AA}=\epsilon_N\Big(\ve n\otimes\ve n+g_N\frac{\partial\ve n}{\partial\ve x}\Big).
+\end{equation}
+\begin{itemize}
+\item Plane: $\partial\ve n/\partial\ve x=\ve 0$, hence $\ve K_{AA}=\epsilon_N\,\ve n\otimes\ve n$.
+\item Circle/sphere with $d=\norm{\ve x-\ve c}$:
+  \begin{equation}
+    \frac{\partial\ve n}{\partial\ve x}=\frac1d(\ve I-\ve n\otimes\ve n),\qquad
+    \ve K_{AA}=\epsilon_N\Big(\ve n\otimes\ve n+\frac{g_N}{d}(\ve I-\ve n\otimes\ve n)\Big).
+  \end{equation}
+\end{itemize}
+The contribution only couples the dofs of the slave node itself; the rigid
+body has no unknowns, its motion is prescribed.
+
+\subsection{Node-to-segment contact between deformable bodies (2D)}\label{sec:nts}
+
+\textbf{Kinematics.} Slave node $\ve x_s$, linear master segment
+$\ve x_1\to\ve x_2$ (current configuration):
+\begin{equation}
+  l=\norm{\ve x_2-\ve x_1},\quad
+  \ve a=\frac{\ve x_2-\ve x_1}{l},\quad
+  \ve n=(a_2,-a_1),\quad
+  \xi=\frac{(\ve x_s-\ve x_1)\cdot\ve a}{l},\quad
+  g_N=(\ve x_s-\ve x_1)\cdot\ve n.
+\end{equation}
+The master segments must be ordered counter-clockwise around the master body
+so that $\ve n$ points outwards. Contact is active for $0\le\xi\le1$ and
+$g_N<0$.
+
+\textbf{Search:} For every slave node all segments are checked (brute force);
+the segment with a valid projection and the smallest $|g_N|$ is selected.
+
+\textbf{Variation and linearization} (cf.\ Wriggers, \emph{Computational
+Contact Mechanics}). With the contact dof vector
+$\ve u_c=[\ve u_s,\ve u_1,\ve u_2]$ (6 components) and
+\begin{equation}
+  \ve N=\begin{bmatrix}\ve n\\-(1-\xi)\ve n\\-\xi\ve n\end{bmatrix},\qquad
+  \ve T=\begin{bmatrix}\ve a\\-(1-\xi)\ve a\\-\xi\ve a\end{bmatrix},\qquad
+  \ve N_0=\begin{bmatrix}\ve 0\\-\ve n\\\ve n\end{bmatrix}
+\end{equation}
+it holds
+\begin{equation}
+  \delta g_N=\ve N\cdot\delta\ve u_c,\qquad
+  \Delta\delta g_N=-\frac1l\big(\ve T\otimes\ve N_0+\ve N_0\otimes\ve T\big)
+  -\frac{g_N}{l^2}\,\ve N_0\otimes\ve N_0.
+\end{equation}
+Contact force and consistent contact stiffness of the NTS element:
+\begin{align}
+  \ve f^c&=-\epsilon_N\,g_N\,\ve N,\\
+  \ve K^c&=\epsilon_N\Big(\ve N\otimes\ve N-\frac{g_N}{l}\big(\ve T\otimes\ve N_0+\ve N_0\otimes\ve T\big)
+  -\frac{g_N^2}{l^2}\,\ve N_0\otimes\ve N_0\Big).
+\end{align}
+The last two terms describe the rotation of the master segment; they are
+required for quadratic convergence of Newton's method. Several contact pairs
+are evaluated independently and add their contributions to $\ve f^{cont}$
+and $\ve K$.
+
+\subsection{Friction: discrete formulation}\label{sec:fric}
+
+Normal pressure $p=-\epsilon_N g_N>0$. The friction force acts against the
+relative motion: residual $\mathrel{+}=-t\,\partial g_T/\partial\ve u$,
+tangent $\mathrel{+}=\partial(t\,\partial g_T/\partial\ve u)/\partial\ve u$
+(non-symmetric in general).
+
+\subsubsection{Node-to-segment (2D)}
+
+Anchor point: convective coordinate $\xi_0$ on the master segment (material
+point of the master surface).
+\begin{equation}
+  g_T=(\ve x_s-\ve x_1)\cdot\ve a-\xi_0\,l=l\,(\xi-\xi_0),\qquad
+  \delta g_T=\ve T_0\cdot\delta\ve u_c,\qquad
+  \ve T_0=\begin{bmatrix}\ve a\\-(1-\xi_0)\ve a\\-\xi_0\ve a\end{bmatrix}+\frac{g_N}{l}\ve N_0.
+\end{equation}
+With $\ve A_1=[\ve 0,-\ve a,\ve a]$ ($\delta l=\ve A_1\cdot\delta\ve u_c$) and
+$\ve B=[\ve n,-(1-\xi_0)\ve n,-\xi_0\ve n]$:
+\begin{equation}
+  \frac{\partial\ve T_0}{\partial\ve u_c}=\frac1l\,\ve B\otimes\ve N_0
+  +\ve N_0\otimes\Big(\frac{\ve N}{l}-\frac{g_N}{l^2}\ve A_1\Big)
+  -\frac{g_N}{l^2}\,\ve A_1\otimes\ve N_0.
+\end{equation}
+Return mapping with $t^{tr}=\epsilon_T g_T$:
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+State & Force $t$ & Residual & Tangent\\
+\midrule
+stick $|t^{tr}|\le\mu_f p$ & $t^{tr}$ & $-t\,\ve T_0$ &
+  $\epsilon_T\,\ve T_0\otimes\ve T_0+t\,\partial\ve T_0/\partial\ve u_c$\\
+slip & $\mu_f\,p\,s$,\ $s=\operatorname{sign}(t^{tr})$ & $-t\,\ve T_0$ &
+  $-\mu_f\epsilon_N s\,\ve T_0\otimes\ve N+t\,\partial\ve T_0/\partial\ve u_c$\\
+\bottomrule
+\end{tabular}
+\end{center}
+New anchor point: $\xi_0^{new}=\xi-t/(\epsilon_T l)$. If the node changes the
+segment, the material anchor point of the old segment is projected onto the
+new one. A new contact gets its anchor point at the position of the node at
+the beginning of the increment.
+
+\subsubsection{Rigid plane / rigid circle (2D, 3D)}
+
+Anchor point $\ve X_0$ fixed to the rigid body, current position
+$\ve x_0=\ve X_0+\ve u_R(t)$, $\ve d=\ve x-\ve x_0$:
+\begin{equation}
+  \ve P=\ve I-\ve n\otimes\ve n,\quad
+  \ve C_n=\frac{\partial\ve n}{\partial\ve x},\quad
+  \ve g_T=\ve P\ve d,\quad
+  \frac{\partial\ve g_T}{\partial\ve u}=\ve G=\ve P-(\ve n\cdot\ve d)\,\ve C_n-\ve n\otimes(\ve C_n\ve d).
+\end{equation}
+Stick: $\ve t=\epsilon_T\ve g_T$, $\ve K=\epsilon_T\ve G$.\quad
+Slip: $\ve e=\ve t^{tr}/\norm{\ve t^{tr}}$, $\ve t=\mu_f p\,\ve e$,
+\begin{equation}
+  \ve K=-\mu_f\epsilon_N\,\ve e\otimes\ve n
+  +\frac{\mu_f p}{\norm{\ve t^{tr}}}\,\epsilon_T\,(\ve I-\ve e\otimes\ve e)\,\ve G.
+\end{equation}
+Residual contribution $-\ve t$, new anchor point $\ve x_0^{new}=\ve x-\ve t/\epsilon_T$.
+
+\subsubsection{Stabilization of the Newton iteration}\label{sec:stab}
+
+The stick/slip switch is non-smooth. Two measures change only the solution
+path, not the solution:
+\begin{enumerate}
+\item \textbf{Choice of tangent} (\code{TANGENT='previous'}): the slip tangent
+  (without tangential stiffness) is only used if the node already slipped in
+  the same direction in the previous iteration; otherwise the stick tangent is
+  used. The predictor (iteration~0, old contact pressure) does not count. Once
+  the states no longer change, the tangent is consistent (quadratic
+  convergence).
+\item \textbf{Step length control:} if a slipping node would jump over its
+  narrow stick region (width $2\mu_f p/\epsilon_T$) into the opposite slip
+  direction, the Newton step is shortened such that the node (linearized) just
+  reaches the boundary:
+  \begin{equation}
+    g_s+\alpha\,\Delta g_s=\frac{\mu_f p}{\epsilon_T}
+    \quad\Rightarrow\quad
+    \alpha=\max\Big(\frac{g_s-\mu_f p/\epsilon_T}{-\Delta g_s},\ \alpha_{min}\Big),
+    \qquad\alpha_{min}=10^{-3}.
+  \end{equation}
+\end{enumerate}
+
+\subsection{Elimination of the linear constraints}\label{sec:elim}
+
+\subsubsection{Coupling coefficients of the ties}
+
+\begin{itemize}
+\item \textbf{node-to-surface:} every slave node is projected onto the master
+  line or surface (line: closed form; bilinear quadrilateral: Newton
+  iteration for $\min\tfrac12\norm{\ve x(\xi,\eta)-\ve p}^2$):
+  \begin{equation}
+    \ve u_s=\sum_a N_a(\xi_p)\,\ve u_a.
+  \end{equation}
+\item \textbf{surface-to-surface (mortar):}
+  \begin{equation}
+    \ve D\,\ve u_s=\ve M\,\ve u_m,\qquad
+    D_{ij}=\int_{\Gamma_c}N_i^sN_j^s\dd A,\qquad
+    M_{ik}=\int_{\Gamma_c}N_i^sN_k^m\dd A,\qquad
+    \ve C=\ve D^{-1}\ve M.
+  \end{equation}
+  The integration is segment-based over the overlap of slave and master
+  facets (3D: Sutherland--Hodgman clipping of the quadrilaterals in the
+  auxiliary plane of the slave facet, triangulation, 7-point rule). Hence the
+  formulation passes the patch test also for non-matching meshes.
+\end{itemize}
+\code{ADJUST=YES} moves the slave nodes onto the master surface; nodes outside
+the position tolerance (default 5\,\% of the facet size) are not tied.
+
+\subsubsection{Coupling coefficients of the couplings}
+
+\begin{itemize}
+\item \textbf{RBE2:} the coupling nodes are dependent,
+  $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ with $[\ve r]_\times\ve v=\ve r\times\ve v$.
+\item \textbf{RBE3:} the reference node is dependent,
+  \begin{equation}
+    \te\theta_R=\sum_i\ve G_i\ve u_i,\quad \ve G_i=w_i\ve J^{-1}[\ve r_i]_\times,\qquad
+    \ve u_R=\sum_i\big(w_i\ve I-[\ve X_R-\ve X_c]_\times\ve G_i\big)\ve u_i.
+  \end{equation}
+  Weights $w_i=A_i\,f(r_i/r_0)$ with tributary area $A_i$ and
+  $f\in\{1,\ 1-x,\ 1-x^2,\ 1-3x^2+2x^3\}$ (UNIFORM, LINEAR, QUADRATIC, CUBIC),
+  normalized afterwards. In 2D only the rotation about $z$ is used;
+  $\ve J^{-1}$ is a pseudo-inverse, undefined rotations (all nodes on one line)
+  lead to an error message.
+\end{itemize}
+
+\subsubsection{Transformation matrix and reduced system}
+
+All constraints are written row-wise into a dependency matrix $\ve A$
+(identity matrix, the row of a dependent dof replaced by its coefficients).
+Chained constraints (a master dof is itself dependent) are resolved by
+repeated multiplication $\ve T\leftarrow\ve A\ve T$ until no column of a
+dependent dof is occupied any more (otherwise: cyclic $\to$ error). Result:
+\begin{equation}
+  \ve u=\ve T\,\ve u_I,\qquad
+  \Delta\ve u=\ve T_F\,\Delta\ve u_F\quad(\ve T_F:\ \text{columns of the free independent dofs}).
+\end{equation}
+Inserting into $\delta\ve u^T(\ve R-\ve K\Delta\ve u)=0$ with
+$\delta\ve u=\ve T_F\,\delta\ve u_F$:
+\begin{equation}
+  \big(\ve T_F^T\ve K\ve T_F\big)\,\Delta\ve u_F=\ve T_F^T\ve R,\qquad
+  \ve u\leftarrow\ve u+\ve T_F\,\Delta\ve u_F.
+\end{equation}
+The convergence criterion is $\norm{\ve T_F^T\ve R}_2$. After convergence:
+\begin{equation}
+  \ve f^{reac}_D=-\big(\ve T^T\ve R\big)_D,\qquad
+  \ve f^{constraint}=-\ve R\big|_{\text{tie/coupling dofs}}
+  \quad(\text{with }\ve T^T\ve f^{constraint}=\ve 0).
+\end{equation}
+Rules: a Dirichlet condition on a tie slave removes the tie for this dof
+(warning, as in Abaqus). On RBE2 coupling nodes or an RBE3 reference node this
+is not possible (error message, Lagrange multipliers would be required). A
+node can only be dependent in one constraint.
+
+\subsection{Overall algorithm}\label{sec:algo}
+
+\begin{lstlisting}
+read_inp                                   input (.inp)
+rotation_dofs, tie_preprocessing,          constraints: coefficients C
+coupling_preprocessing
+input_data                                 elements, edof, Dirichlet/Neumann dofs
+tie_transformation                         T, T_F
+for n = 1..nsteps:                         load increments
+    lam_n = lam(t_n); f_sur = lam_n*F_hat; u_D = lam_n*u_hat; u_s = C u_m
+    while ||R|| > tol:                     Newton
+        assembly           -> f_int, f_vol, K            (elements)
+        contact_rigid/nts  -> f_cont, K += K_cont        (+ friction)
+        R = f_int + f_vol + f_sur + f_dyn + f_cont
+        solve:  K_FF du_F = R_F  or  T_F^T K T_F du_F = T_F^T R
+        friction: step length alpha
+    u_n = u;  friction_commit;  statVar0 = statVar
+    reactions, constraint forces, output (.vtu, .vtp, terminal)
+\end{lstlisting}

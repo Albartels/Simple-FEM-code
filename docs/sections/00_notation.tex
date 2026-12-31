@@ -1,0 +1,31 @@
+%==============================================================================
+\section*{Notation}
+\addcontentsline{toc}{section}{Notation}
+
+\begin{longtable}{>{\raggedright}p{0.30\textwidth}>{\raggedright}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}}
+\toprule
+Symbol & Meaning & Name in the code\\
+\midrule\endhead
+$\ve X$,\; $\ve x=\ve X+\ve u$ & reference / current coordinates & \code{X1}, \code{Xe}, \code{x}\\
+$\ve u$ & displacement & \code{u[:,0]} current, \code{u[:,1]} converged\\
+$\te\varepsilon$, $\te\sigma$ & strain and stress tensor & \code{eps}, \code{sig}\\
+$\Cbb$ & fourth-order elasticity tensor & \code{EE}\\
+$\lambda$, $\mu$ & Lamé constants & \code{lambda1}, \code{mu1}\\
+$N_A$, $\nabla N_A$ & shape function of node $A$ and its gradient & \code{shp}, \code{G}\\
+$\xi$ & local (isoparametric or convective) coordinate & \code{q}, \code{xi}\\
+$\ve J$ & Jacobian matrix $\partial\ve X/\partial\te\xi$ & \code{Jac}\\
+$g_N$, $g_T$ & normal / tangential gap & \code{g}, \code{gN}, \code{gT}\\
+$\ve n$, $\ve a$ & unit normal / tangent of the master surface & \code{n}, \code{a}\\
+$\epsilon_N$, $\epsilon_T$ & normal / tangential penalty parameter & \code{penalty}, \code{eps\_T}\\
+$\mu_f$ & Coulomb friction coefficient & \code{contact.mu}\\
+$\ve R$ & residual (out-of-balance force) & \code{rsd}\\
+$\ve K=-\partial\ve R/\partial\ve u$ & tangent stiffness & \code{K}\\
+$\ve T$ & transformation $\ve u=\ve T\ve u_I$ & \code{tie.T}, \code{tie.TF}\\
+\code{ndm}, \code{ndf}, \code{nen}, \code{nqp}, \code{nnp}, \code{nel}, \code{nst}
+ & spatial dimension, dofs per node, nodes per element, Gauss points per
+   element, number of nodes, number of elements, state variables per element & \\
+\bottomrule
+\end{longtable}
+
+Indices: $A,B$ nodes, $i,j,k,l$ spatial directions; repeated spatial indices
+are summed.
