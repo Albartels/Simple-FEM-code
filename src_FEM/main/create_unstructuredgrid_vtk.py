@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 ###############################################################################
 # the function is reqired for the module output_vtk. An unstructured grid is
-# defined using 3d vtkPoints and InsertNextCell and SetCell. See also vtk
+# defined using 3d vtkPoints and InsertNextCell. Every element has its own cell
+# type, therefore different element types can be combined. See also vtk
 # references 
 #
 # coded by abartels
@@ -12,7 +13,11 @@
 import vtk
 import sys
 
-def create_unstructuredgrid_vtk(ndm,nen,nel,nnp,X1,elements,
+# vtk cell types: (ndm,nen) -->> cell type
+CELL_TYPES={(1,2):vtk.VTK_LINE,(2,4):vtk.VTK_QUAD,(3,2):vtk.VTK_LINE,
+            (3,8):vtk.VTK_HEXAHEDRON}
+
+def create_unstructuredgrid_vtk(ndm,nel,nnp,X1,elements,
                                 unstructuredGrid):
 
 
@@ -28,57 +33,16 @@ def create_unstructuredgrid_vtk(ndm,nen,nel,nnp,X1,elements,
         for ii in range(nnp):
             points.InsertNextPoint(X1[ii,0],X1[ii,1],X1[ii,2])
             
-    ### initialize all avaiable element types
-    connectivity_line=vtk.vtkLine()
-    #connectivity_triangle=vtk.vtkTriangle()
-    connectivity_quad=vtk.vtkQuad()
-    connectivity_hex=vtk.vtkHexahedron()
-    # ToDo: other element type of vtk
-    
-    
-    ### define the cells and write to connectivity list in vtk
-    connectivity=vtk.vtkCellArray()
+    unstructuredGrid.SetPoints(points)
+
+    ### define the cells: cell type and connectivity of every element
+    unstructuredGrid.Allocate(nel)
     for ee in range(nel):
-        for jj in range(nen):
-            if ndm==1 and nen==2:
-                connectivity_line.GetPointIds(). \
-                    SetId(jj,elements[ee].cn[jj]-1)
-            #elif ndm==2 and nen==3:    
-            #    connectivity_triangle.GetPointIds(). \
-            #        SetId(jj,elements[ee].cn[jj]-1)
-            elif ndm==2 and nen==4:
-                connectivity_quad.GetPointIds(). \
-                    SetId(jj,elements[ee].cn[jj]-1)
-            elif ndm==3 and nen==8:
-                connectivity_hex.GetPointIds(). \
-                    SetId(jj,elements[ee].cn[jj]-1)
-            else:
-                sys.exit('so far no further implementation for this element')
-        ### end element connectivity            
-        ### add defined element connectivity to total connectivity
-        if ndm==1 and nen==2:
-            connectivity.InsertNextCell(connectivity_line)
-        #elif ndm==2 and nen==3:
-        #    connectivity.InsertNextCell(connectivity_triangle)            
-        elif ndm==2 and nen==4:
-            connectivity.InsertNextCell(connectivity_quad)
-        elif ndm==3 and nen==8:
-            connectivity.InsertNextCell(connectivity_hex)
-        else:
+        cn=elements[ee].cn
+        if (ndm,len(cn)) not in CELL_TYPES:
             sys.exit('so far no further implementation for this element')
+        unstructuredGrid.InsertNextCell(CELL_TYPES[(ndm,len(cn))],len(cn),
+                                        [nn-1 for nn in cn])
     ### end element loop
 
-    ### write to unstructuredGrid --> vtk
-    unstructuredGrid.SetPoints(points)
-    if ndm==1 and nen==2:
-        unstructuredGrid.SetCells(vtk.VTK_LINE,connectivity)
-    #elif ndm==2 and nen==3:
-    #    unstructuredGrid.SetCells(vtk.VTK_TRIANGLE,connectivity)
-    elif ndm==2 and nen==4:
-        unstructuredGrid.SetCells(vtk.VTK_QUAD,connectivity)
-    elif ndm==3 and nen==8:
-        unstructuredGrid.SetCells(vtk.VTK_HEXAHEDRON,connectivity)
-    else:
-        sys.exit('so far no further implementation for this element')
-            
     return 0

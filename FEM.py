@@ -5,7 +5,7 @@
 # (optional: penalty contact with rigid body or between deformable bodies,
 #  tie constraints and couplings = master-slave coupling of nodes)
 # The code is written using free accessible python libaries
-# (numpy,time,sys,vtk), where vtk is not default installed usually.
+# (numpy,scipy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
 #
 # The boundary value problem is defined in an input file in (a subset of)
@@ -18,11 +18,17 @@
 #   python FEM.py examples/truss_1d.inp              # 1d truss (T1D2)
 #   python FEM.py examples/L_shape_plane_strain.inp  # 2d plane strain (CPE4)
 #   python FEM.py examples/beam_3d.inp               # 3d beam (C3D8)
+#   python FEM.py examples/truss_3d.inp              # 3d truss (T3D2)
+#   python FEM.py examples/reinforced_block_3d.inp   # T3D2 + C3D8
+#   python FEM.py examples/ball_springs_3d.inp       # balls as springs
 #   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
 #   python FEM.py examples/contact_nts_2d.inp        # node-to-segment
+#   python FEM.py examples/contact_nts_3d.inp        # node-to-surface 3d
+#   python FEM.py examples/contact_mortar_3d.inp     # surface-to-surface 3d
 #   python FEM.py examples/contact_friction_2d.inp   # NTS + friction
+#   python FEM.py examples/contact_friction_3d.inp   # NTS 3d + friction
 #   python FEM.py examples/contact_cutback_2d.inp    # cutback of dt
 #   python FEM.py examples/contact_press_slide_2d.inp  # 2 steps: press, slide
 #   python FEM.py examples/tie_2d.inp                # line tie (2d)
@@ -55,16 +61,18 @@ from src_FEM.main.read_inp import read_inp
 from src_FEM.main.get_input import input_data, input_contact
 from src_FEM.main.help_functions import scale_factor
 from src_FEM.main.assembly import assembly
+from src_FEM.main.sparse_matrix import SparseAssembler
 from src_FEM.main.solve import solve
 from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal, output_contact, \
-    output_tie, output_reference_nodes
+    output_tie, output_reference_nodes, output_springs
 from src_FEM.main.tie_constraint import tie_preprocessing, \
     tie_transformation, enforce_tie, tie_forces, constraint_reactions
 from src_FEM.main.coupling_constraint import rotation_dofs, \
     coupling_preprocessing, dof_name
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.contact.penalty_contact_nts import contact_nts
+from src_FEM.contact.penalty_contact_mortar3d import contact_mortar3d
 from src_FEM.contact.output_rigid_vtk import output_rigid_vtk
 from src_FEM.contact.friction import friction_commit, friction_step_length
 
@@ -100,7 +108,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
 
     [elements,solveParam,numallDofs,allDofs,numdrltDofs,drltDofs,
         numneumDofs,neumDofs,numfreeDofs,freeDofs] = input_data(nmat,nel,
-        nen,ndm,ndf,nst,nnp,
+        nen,ndm,ndf,nst,nqp,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
         solveparameter,rotdofs)
@@ -213,8 +221,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 ud=ramp(drlt_v0,drlt_v1,f)
                 fn=ramp(neum_v0,neum_v1,f)
             for contact in contacts:
-                if contact.type=='nts':
-                    continue
+                if contact.type in ['nts','mortar']:
+                    continue        # deformable master surface
                 uR=np.zeros(ndm)
                 for (dof,v0,v1) in rigid.get(contact.master,[]):
                     if amplitude:
@@ -284,8 +292,11 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 fint=np.zeros(nall)
                 fvol=np.zeros(nall)
                 fdyn=np.zeros(nall)
-                K=np.zeros((nall,nall))
-                assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
+                # (sparse: element and contact matrices are collected as
+                #  triplets and converted to a CSR matrix, see
+                #  sparse_matrix.py)
+                K=SparseAssembler(nall)
+                assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                          fvol,fdyn,fint,K)
 
                 # penalty contact: contact forces and stiffness
@@ -297,6 +308,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                     contact.fcont=np.zeros(nall)
                     if contact.type=='nts':
                         contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
+                    elif contact.type=='mortar':
+                        contact_mortar3d(ndm,ndf,nnp,X1,u,contact,
+                                         contact.fcont,K)
                     else:
                         contact_rigid(ndm,ndf,nnp,X1,u,contact,1.0,
                                       contact.fcont,K)
@@ -306,6 +320,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                         # 0, old contact pressure) do not count as confirmed
                         # slip
                         contact.slipdir=[None]*len(contact.slave_nodes)
+                K=K.tocsr()
                 e_assembly_time=time.time()
 
                 # residual and solution of the linearized system
@@ -428,11 +443,13 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             ###################################################################
             # output: .vtu file and terminal (time: total time)
             ###################################################################
-            output_vtk(io_file_name,ndm,ndf,nen,nel,nnp,inc,
+            output_vtk(io_file_name,ndm,ndf,nel,nnp,inc,
                 total_time+tot_time,X1,elements,fsur,fvol,fdyn,freac,u,
                 fcont,ftie,rot)
 
             output_terminal(ndm,ndf,nnp,X1,u[:,0],fsur+fvol+fdyn+freac+fcont)
+
+            output_springs(elements)
 
             if tie is not None:
                 output_tie(ndf,nnp,tie,ftie)

@@ -4,26 +4,36 @@
 # Assembly of all element rhs (finte,fvole,fdyne) and stiffnesses (Ke).
 # New element routines should be added here using a new Element_type
 #
+# K: dense numpy matrix [nall x nall] or SparseAssembler (sparse_matrix.py),
+# in the latter case the element matrices are collected as triplets.
+#
 # coded by abartels
 ###############################################################################
 
+import sys
 import numpy as np
+
+from src_FEM.main.sparse_matrix import add_to_matrix
 
 # self defined elements
 from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
+from src_FEM.element.element_truss import element_truss
+from src_FEM.element.element_spring import element_spring
+from src_FEM.element.element_spring_groove import element_spring_groove
 
-def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
+def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K):
     
-    # initialization of force vectors and matrices on element level
-    finte=np.zeros(ndf*nen)
-    fvole=np.zeros(ndf*nen)
-    fdyne=np.zeros(ndf*nen)
-    Ke=np.zeros((ndf*nen,ndf*nen))
-    
+    # b_vec: body force vector of every element [nel x ndm]
     # loop over all elements
     for e in range(nel):
+        
+        # the element types can be different: number of nodes, Gauss points
+        # and state variables of element e
+        nen=elements[e].nen
+        nqp=elements[e].nqp
+        nst=elements[e].nst
         
         # gdof list: list of global degree's of freedom for element e
         # already stored in elements[e].edof -->> now in vector
@@ -38,7 +48,7 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
             
             [fvole,fdyne,finte,Ke]=element_linear_elastic(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
             
         elif elements[e].mat.Element_type==2:
@@ -46,11 +56,33 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
             
             [fvole,fdyne,finte,Ke]=element_linear_elastic_1d(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==3:
+            
+            [fvole,fdyne,finte,Ke]=element_truss(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==4:
+            
+            [fvole,fdyne,finte,Ke]=element_spring(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==5:
+            
+            [fvole,fdyne,finte,Ke]=element_spring_groove(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
         else:
-            print('element type:',' not defined - check input!')
+            sys.exit('Error: element type %s not defined - check input!'
+                     %elements[e].mat.Element_type)
             
             
         # assembling of element force vectors
@@ -59,6 +91,6 @@ def assembly(ndm,ndf,nen,nst,nnp,nel,nqp,elements,b_vec,u,
         fdyn[gdof]+=fdyne
         
         # assembly of element stiffness Ke into global stiffness K
-        K[np.ix_(gdof,gdof)]+=Ke
-    
+        add_to_matrix(K,gdof,Ke)
+
     return 0

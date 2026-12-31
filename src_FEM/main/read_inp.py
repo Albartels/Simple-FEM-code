@@ -9,8 +9,11 @@
 #    material_number,material,
 #    drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
 #    solveparameter,contactparameter,ties,couplings,steps)
-#   (the quantities up to couplings describe the first step, steps: all
-#    steps, see read_steps)
+# nst, nen, nqp and connectivity: lists with one entry per element, because
+# different element types can be combined in one model
+# b_vec: body force vector of every element [nel x ndm]
+# the quantities up to couplings describe the first step, steps: all steps,
+# see read_steps
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -30,14 +33,27 @@
 #                               element, node_1, ..., node_nen
 #       type: T1D2  2-node truss in 1d                  (no Abaqus type)
 #             CPE4  4-node plane strain quadrilateral
+#             T3D2  2-node truss in 3d
 #             C3D8  8-node hexahedron
+#       different element types can be combined in one model, if they have
+#       the same dimension (T3D2 and C3D8)
 #   *NSET, NSET=name [, GENERATE]       nodes / node sets  or  start,end,inc
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
 #   *ELASTIC                    E [, nu]
+#   *HERTZ                      delta_0, k [, n]        (no Abaqus keyword)
+#                               force law of a spring (T3D2), e.g. a ball:
+#                               F = k (delta+delta_0)^n, compression only
+#                               delta_0: >0 preload, <0 clearance
+#                               n: exponent (default 1.5: Hertz)
+#       TYPE=GROOVE             the nodes are the centres of curvature of the
+#                               two grooves, the contact angle follows the
+#                               displacements. Second data line: axis point
+#                               (x, y, z), axis direction (x, y, z), lead
 #   *SOLID SECTION, ELSET=name, MATERIAL=name
 #                               optional data line: cross section area
-#                               (required for truss elements T1D2)
+#                               (required for truss elements T1D2, T3D2,
+#                               not used for springs with *HERTZ)
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one or several steps):
@@ -85,6 +101,9 @@
 #
 # Contact (penalty, simplified, see contactparameter below):
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
+#   (slave surface: node surface or element surface, master surface of a
+#    deformable body: element surface; 2d: node-to-segment, 3d:
+#    node-to-surface contact on bilinear faces, frictionless)
 #   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
 #                                       (element faces, CPE4: S1=n1-n2,
 #                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
@@ -99,6 +118,11 @@
 #                               center x, y [, z]
 #                               radius
 #                               optional: direction of half circle dx, dy [,dz]
+#   *CONTACT PAIR, PENALTY=eps [, TYPE=NODE TO SURFACE | SURFACE TO SURFACE]
+#                               slave surface, master surface
+#                               (SURFACE TO SURFACE: mortar contact, 3d,
+#                                slave and master: element surfaces,
+#                                eps: pressure per length of penetration)
 #   *CONTACT PAIR, PENALTY=eps  slave surface, master surface
 #                               (several pairs: several data lines or
 #                                several *CONTACT PAIR blocks)
@@ -115,6 +139,9 @@
 #     rigid plane : [penalty,slave_nodes,'plane',X_R,normal,u_R]
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
+#     mortar (3d) : [penalty,slave_nodes,'mortar',master_faces,slave_faces]
+#                   (master segments: 2 nodes in 2d, 4 nodes in 3d with
+#                    outward normal (x3-x1)x(x4-x2))
 #   (empty list if no contact pair is defined)
 #
 # Tie constraints (master-slave coupling, see tie_constraint.py):
@@ -155,9 +182,18 @@ from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
 ELEMENT_TYPES={
     'T1D2':{'ndm':1,'nen':2,'nqp':1,'nst':2,'Element_type':2},
+    'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':15,'Element_type':3},
     'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
     'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
 }
+
+# truss elements: the section needs the cross section area
+TRUSS_TYPES=['T1D2','T3D2']
+
+# Element_type of T3D2 elements with the force law *HERTZ (springs)
+SPRING_TYPE=4
+# with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
+GROOVE_TYPE=5
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -300,11 +336,11 @@ class Model():
         self.boundary=[]        # (node label, dof, value)
         self.rigid_boundary=[]  # (rigid surface, dof, value)
         self.cload=[]           # (node label, dof, value)
-        self.body_force=[]      # (component, value)
+        self.body_force=[]      # (element labels, component, value)
         self.node_surfaces={}   # name -->> node labels
         self.element_surfaces={}# name -->> list of (element label, face)
         self.rigid_surfaces={}  # name -->> dict
-        self.contact_pairs=[]   # (penalty, slave, master, interaction)
+        self.contact_pairs=[]   # (penalty, slave, master, interaction, type)
         self.interactions={}    # name -->> {'mu':..,'penalty':..} or None
         self.current_interaction=None
         self.ties=[]            # (name, slave, master, params, block, line)
@@ -461,6 +497,36 @@ def read_model(blocks):
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
 
+        elif kw=='HERTZ':
+            if current_material is None:
+                b.error('*HERTZ outside of *MATERIAL')
+            d,l=first_data(b)
+            typ=b.params.get('TYPE','FIXED')
+            typ=str(typ).upper()
+            if typ not in ['FIXED','GROOVE']:
+                b.error('*HERTZ: TYPE=%s unknown (FIXED or GROOVE)' %typ)
+            if len(b.data)!=(2 if typ=='GROOVE' else 1) or \
+                    len(d) not in [2,3]:
+                b.error('*HERTZ needs one data line: delta_0, k [, exponent '
+                        'n], with TYPE=GROOVE a second one: axis point, '
+                        'axis direction, lead',l)
+            delta_0=to_float(b,d[0],l)
+            k=to_float(b,d[1],l)
+            n=to_float(b,d[2],l) if len(d)>2 else 1.5
+            if k<=0.0:
+                b.error('stiffness k has to be positive',l)
+            if n<1.0:
+                b.error('exponent n has to be >= 1',l)
+            groove=[]
+            if typ=='GROOVE':
+                d,l=b.data[1]
+                groove=[to_float(b,v,l) for v in d]
+                if len(groove)!=7 or not any(groove[3:6]):
+                    b.error('*HERTZ, TYPE=GROOVE: the second data line needs '
+                            '7 values: axis point (3), axis direction (3), '
+                            'lead',l)
+            model.materials[current_material]['HERTZ']=[delta_0,k,n]+groove
+
         elif kw=='SOLID SECTION':
             elset=require(b,'ELSET').upper()
             material=require(b,'MATERIAL').upper()
@@ -589,10 +655,10 @@ def read_model(blocks):
             for d,l in b.data:
                 if len(d)<3 or d[1].upper() not in ['BX','BY','BZ']:
                     b.error('*DLOAD needs: elset, BX|BY|BZ, value',l)
-                # body force vector is global in the code
-                element_list(model,b,[d[0]],l)
+                # the body force acts only on the given elements
+                loaded=sorted(set(element_list(model,b,[d[0]],l)))
                 comp=['BX','BY','BZ'].index(d[1].upper())
-                model.body_force.append((comp,to_float(b,d[2],l)))
+                model.body_force.append((loaded,comp,to_float(b,d[2],l)))
 
         elif kw=='END STEP':
             if model.current_step is None:
@@ -638,9 +704,13 @@ def read_model(blocks):
 
         elif kw=='CONTACT PAIR':
             for p in b.params:
-                if p not in ['PENALTY','INTERACTION']:
+                if p not in ['PENALTY','INTERACTION','TYPE']:
                     b.error('parameter %s not supported (supported: '
-                            'PENALTY, INTERACTION)' %p)
+                            'PENALTY, INTERACTION, TYPE)' %p)
+            ctype=b.params.get('TYPE','NODE TO SURFACE').upper()
+            if ctype not in ['NODE TO SURFACE','SURFACE TO SURFACE']:
+                b.error('TYPE=%s not supported (NODE TO SURFACE, SURFACE TO '
+                        'SURFACE)' %ctype)
             penalty=to_float(b,require(b,'PENALTY'),b.line)
             if penalty<=0.0:
                 b.error('PENALTY has to be positive')
@@ -655,7 +725,7 @@ def read_model(blocks):
                 if len(d)!=2:
                     b.error('*CONTACT PAIR needs: slave, master',l)
                 model.contact_pairs.append((penalty,d[0].upper(),
-                                            d[1].upper(),b,l,inter))
+                                            d[1].upper(),b,l,inter,ctype))
 
         elif kw=='SURFACE INTERACTION':
             for p in b.params:
@@ -832,15 +902,21 @@ def read_inp(filename):
     if len(model.elements)==0:
         raise InputError('%s: no elements defined' %filename)
 
-    # element type: only one type per model
-    etypes=set(model.elements[e][0] for e in model.element_order)
-    if len(etypes)>1:
-        raise InputError('%s: only one element type per model supported, '
-                         'found %s' %(filename,', '.join(sorted(etypes))))
-    etype=etypes.pop()
-    props=ELEMENT_TYPES[etype]
-    ndm=props['ndm']; nen=props['nen']; nqp=props['nqp']; nst=props['nst']
+    # element types: several types per model are possible, if they have the
+    # same dimension; nen, nqp, nst: one entry per element
+    etypes=sorted(set(model.elements[e][0] for e in model.element_order))
+    ndms=set(ELEMENT_TYPES[t]['ndm'] for t in etypes)
+    if len(ndms)>1:
+        raise InputError('%s: element types of different dimension can not be '
+                         'combined: %s' %(filename,', '.join(
+                         '%s (%id)' %(t,ELEMENT_TYPES[t]['ndm'])
+                         for t in etypes)))
+    ndm=ndms.pop()
     ndf=ndm
+    props=[ELEMENT_TYPES[model.elements[e][0]] for e in model.element_order]
+    nen=[p['nen'] for p in props]
+    nqp=[p['nqp'] for p in props]
+    nst=[p['nst'] for p in props]
 
     # nodes: internal numbering 1..nnp in order of appearance
     node_id={n:ii+1 for ii,n in enumerate(model.node_order)}
@@ -850,40 +926,59 @@ def read_inp(filename):
         coor=model.nodes[n]
         if len(coor)<ndm:
             raise InputError('%s: node %i needs %i coordinates for %s'
-                             %(filename,n,ndm,etype))
+                             %(filename,n,ndm,', '.join(etypes)))
         X1[node_id[n]-1,:]=coor[:ndm]
 
     # elements and connectivity
     el_id={e:ii+1 for ii,e in enumerate(model.element_order)}
     nel=len(model.element_order)
-    connectivity=np.array([[node_id[n] for n in model.elements[e][1]]
-                           for e in model.element_order]).astype(int)
+    connectivity=[[node_id[n] for n in model.elements[e][1]]
+                  for e in model.element_order]
 
-    # materials: one material entry per section
+    # materials: one material entry per section and element formulation
+    # (a section can contain different element types)
     # material[m]=[Mat_number,Element_type,parameter...]
     if len(model.sections)==0:
         raise InputError('%s: no *SOLID SECTION defined' %filename)
-    nmat=len(model.sections)
-    nparts=nmat
+    nparts=len(model.sections)
     material=[]
     material_number=[0]*nel
     for m,(elset,matname,area,b) in enumerate(model.sections):
-        if matname not in model.materials or \
-                'E' not in model.materials[matname]:
-            b.error('material %s (with *ELASTIC) not defined' %matname)
-        mat=model.materials[matname]
-        if etype=='T1D2':
-            if area is None:
-                b.error('truss elements need the cross section area as '
-                        'data line')
-            parameter=[mat['E'],area]
-        else:
-            parameter=[mat['E'],mat['nu']]
-        material.append([m+1,props['Element_type']]+parameter)
+        mat=model.materials.get(matname,{})
+        if 'E' not in mat and 'HERTZ' not in mat:
+            b.error('material %s (with *ELASTIC or *HERTZ) not defined'
+                    %matname)
+        if 'E' in mat and 'HERTZ' in mat:
+            b.error('material %s: only one of *ELASTIC and *HERTZ is '
+                    'possible' %matname)
+        entry={}    # Element_type -->> number of the material entry
         for e in model.elsets[elset]:
             if material_number[el_id[e]-1]!=0:
                 b.error('element %i is assigned to two sections' %e)
-            material_number[el_id[e]-1]=m+1
+            etype=model.elements[e][0]
+            formulation=ELEMENT_TYPES[etype]['Element_type']
+            if 'HERTZ' in mat:
+                if etype!='T3D2':
+                    b.error('material %s: *HERTZ is only possible for T3D2 '
+                            'elements, element %i is %s' %(matname,e,etype))
+                formulation=GROOVE_TYPE if len(mat['HERTZ'])>3 \
+                    else SPRING_TYPE
+            if formulation not in entry:
+                if formulation in [SPRING_TYPE,GROOVE_TYPE]:
+                    parameter=mat['HERTZ']
+                elif etype in TRUSS_TYPES:
+                    if area is None:
+                        b.error('truss elements need the cross section area '
+                                'as data line')
+                    if area<=0.0:
+                        b.error('the cross section area has to be positive')
+                    parameter=[mat['E'],area]
+                else:
+                    parameter=[mat['E'],mat['nu']]
+                material.append([m+1,formulation]+parameter)
+                entry[formulation]=len(material)
+            material_number[el_id[e]-1]=entry[formulation]
+    nmat=len(material)
     missing=[model.element_order[ii] for ii in range(nel)
              if material_number[ii]==0]
     if missing:
@@ -922,13 +1017,14 @@ def read_inp(filename):
                   dtype=int).reshape(-1,3)
     neumLoad=np.array([v1 for (n,dof,v0,v1) in st1['load']],dtype=float)
 
-    # body force vector
-    b_vec=np.zeros(ndm)
-    for comp,value in model.body_force:
+    # body force vector of every element (several loads are summed up)
+    b_vec=np.zeros((nel,ndm))
+    for loaded,comp,value in model.body_force:
         if comp>=ndm:
             raise InputError('%s: body force component %s does not exist'
                              %(filename,['BX','BY','BZ'][comp]))
-        b_vec[comp]+=value
+        for e in loaded:
+            b_vec[el_id[e]-1,comp]+=value
 
     solveparameter=[st1['dt'],st1['period'],st1['maxiter'],st1['maxstep'],
                     st1['tol'],st1['dt_min'],st1['dt_max'],st1['direct']]
@@ -1185,7 +1281,7 @@ def read_contact(filename,model,node_id,ndm):
     # (list, empty if no contact is defined)
     contacts=[]
     seen=set()
-    for (penalty,slave,master,b,l,inter) in model.contact_pairs:
+    for (penalty,slave,master,b,l,inter,ctype) in model.contact_pairs:
         if (slave,master) in seen:
             b.error('contact pair %s, %s is defined twice' %(slave,master),l)
         seen.add((slave,master))
@@ -1193,14 +1289,14 @@ def read_contact(filename,model,node_id,ndm):
         if friction is not None and friction['mu']>0.0 and ndm<2:
             b.error('friction is only possible in 2d and 3d',l)
         cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
-                             master,b,l)
+                             master,b,l,ctype)
         contacts.append([slave,master,cp,friction])
 
     # a node which is slave in several pairs is allowed (e.g. a corner),
     # but a node may not be slave and master of the same deformable pair
     master_nodes=lambda cp: {n for seg in cp[3] for n in seg}
     for (slave,master,cp,fr) in contacts:
-        if cp[2]=='nts':
+        if cp[2] in ['nts','mortar']:
             common=sorted(master_nodes(cp).intersection(cp[1]))
             if len(common)>0:
                 raise InputError('%s: contact pair %s, %s: nodes %s are slave '
@@ -1210,7 +1306,8 @@ def read_contact(filename,model,node_id,ndm):
 
     # two-sided contact (body 1 -> body 2 and body 2 -> body 1): possible,
     # but the contact is enforced twice (stiffer, the NTS contact can lock)
-    nts=[(sl,ma,cp) for (sl,ma,cp,fr) in contacts if cp[2]=='nts']
+    nts=[(sl,ma,cp) for (sl,ma,cp,fr) in contacts
+         if cp[2] in ['nts','mortar']]
     for i in range(len(nts)):
         for j in range(i+1,len(nts)):
             (sl1,ma1,cp1),(sl2,ma2,cp2)=nts[i],nts[j]
@@ -1223,11 +1320,56 @@ def read_contact(filename,model,node_id,ndm):
     return contacts
 
 
-def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
-    if slave not in model.node_surfaces:
-        b.error('slave surface %s has to be a surface with TYPE=NODE'
-                %slave,l)
-    slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
+def oriented_faces(model,name,node_id):
+    # element surface -->> faces (internal node numbers); 3d faces are
+    # ordered such that the normal (x3-x1)x(x4-x2) points out of the element
+    (faces,bs)=model.element_surfaces[name]
+    segments=[]
+    for (e,face,ls) in faces:
+        etype,cn=model.elements[e]
+        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
+            bs.error('face %s of element type %s not supported'
+                     %(face,etype),ls)
+        loc=ELEMENT_FACES[etype][face]
+        seg=[node_id[cn[i]] for i in loc]
+        if len(loc)==4:
+            Xe=np.array([model.nodes[n][:3] for n in cn],dtype=float)
+            Xf=Xe[list(loc)]
+            nf=np.cross(Xf[2]-Xf[0],Xf[3]-Xf[1])
+            if np.dot(nf,Xf.mean(axis=0)-Xe.mean(axis=0))<0.0:
+                seg=[seg[0],seg[3],seg[2],seg[1]]
+        segments.append(seg)
+    return segments
+
+
+def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
+                      ctype='NODE TO SURFACE'):
+    # slave: node surface, or element surface (its nodes are the slave nodes)
+    if slave in model.node_surfaces:
+        slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
+    elif slave in model.element_surfaces:
+        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l)
+                            for n in f})
+    else:
+        b.error('slave surface %s not defined (surface with TYPE=NODE or '
+                'TYPE=ELEMENT)' %slave,l)
+
+    if ctype=='SURFACE TO SURFACE':
+        # mortar contact: slave and master are element surfaces (3d)
+        if ndm!=3:
+            b.error('TYPE=SURFACE TO SURFACE is only implemented in 3d',l)
+        if master in model.rigid_surfaces:
+            b.error('TYPE=SURFACE TO SURFACE: only for deformable bodies '
+                    '(master surface %s is rigid)' %master,l)
+        if slave not in model.element_surfaces:
+            b.error('TYPE=SURFACE TO SURFACE: slave surface %s has to be a '
+                    'surface with TYPE=ELEMENT' %slave,l)
+        if master not in model.element_surfaces:
+            b.error('TYPE=SURFACE TO SURFACE: master surface %s has to be a '
+                    'surface with TYPE=ELEMENT' %master,l)
+        return [penalty,slave_nodes,'mortar',
+                oriented_faces(model,master,node_id),
+                oriented_faces(model,slave,node_id)]
 
     if master in model.rigid_surfaces:
         rs=model.rigid_surfaces[master]
@@ -1247,18 +1389,7 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l):
                     rs['radius'],u_R,half]
 
     if master in model.element_surfaces:
-        (faces,bs)=model.element_surfaces[master]
-        segments=[]
-        for (e,face,ls) in faces:
-            etype,cn=model.elements[e]
-            if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
-                bs.error('face %s of element type %s not supported'
-                         %(face,etype),ls)
-            if len(ELEMENT_FACES[etype][face])!=2:
-                bs.error('node-to-segment contact only for 2d element faces',
-                         ls)
-            (i1,i2)=ELEMENT_FACES[etype][face]
-            segments.append([node_id[cn[i1]],node_id[cn[i2]]])
-        return [penalty,slave_nodes,'nts',segments]
+        return [penalty,slave_nodes,'nts',
+                oriented_faces(model,master,node_id)]
 
     b.error('master surface %s not defined' %master,l)

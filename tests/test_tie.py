@@ -53,7 +53,7 @@ def run(inp, ties=None):
     tie_constr, X1 = tie_preprocessing(ties, X1, ndm, ndf)
     [elements, solveParam, numallDofs, allDofs, numdrltDofs, drltDofs,
      numneumDofs, neumDofs, numfreeDofs, freeDofs] = input_data(
-        nmat, nel, nen, ndm, ndf, nst, nnp, material, material_number, conn,
+        nmat, nel, nen, ndm, ndf, nst, nqp, nnp, material, material_number, conn,
         X1, drlt, neum, solveparameter)
     tie = tie_transformation(tie_constr, ndf, nnp, drltDofs)
 
@@ -67,7 +67,7 @@ def run(inp, ties=None):
         fvol = np.zeros(nnp*ndf)
         fdyn = np.zeros(nnp*ndf)
         K = np.zeros((nnp*ndf, nnp*ndf))
-        assembly(ndm, ndf, nen, nst, nnp, nel, nqp, elements, b_vec, u,
+        assembly(ndm, ndf, nnp, nel, elements, b_vec, u,
                  fvol, fdyn, fint, K)
         rsd = np.zeros(ndf*nnp)
         rsd[freeDofs] = fint[freeDofs]+fvol[freeDofs]+fsur[freeDofs]

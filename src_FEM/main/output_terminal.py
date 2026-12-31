@@ -40,11 +40,33 @@ def output_terminal(ndm,ndf,nnp,X1,u,forces):
     return 0
 
 
+def output_springs(elements):
+
+    # compression and force of the springs (material law *HERTZ)
+    springs=[(ee,el) for ee,el in enumerate(elements)
+             if el.mat.Element_type in [4,5]]
+    if len(springs)==0:
+        return 0
+    print('*'*72)
+    print('*'*3+' S P R I N G S  (force F: compression)')
+    print('*'*72)
+    print('  Elem.   Node 1   Node 2  Compression        Force  State')
+    for ee,el in springs:
+        print('%7i  %7i  %7i  %+8.4E  %+8.4E  %s'
+              %(ee+1,el.cn[0],el.cn[1],el.statVar[11],-el.statVar[10],
+                'closed' if el.statVar[11]>0.0 else 'open'))
+    print('\n')
+
+    return 0
+
+
 def output_contact(ndm,ndf,contact,fcont):
 
     # gap and contact force of all slave nodes
     # (with friction: state open/stick/slip and tangential force)
     friction=getattr(contact,'mu',0.0)>0.0 and hasattr(contact,'state')
+    # mortar contact: mean gap g_j/A_j and contact pressure of slave node j
+    mortar=contact.type=='mortar' and hasattr(contact,'pressure')
     print('*'*72)
     print('*'*3+' C O N T A C T  (penalty, type: %s, pair: %s)'
           %(contact.type,getattr(contact,'name','-')))
@@ -56,7 +78,10 @@ def output_contact(ndm,ndf,contact,fcont):
     for ii in range(ndm):
         text+='    %1i F_contact' %(ii+1)
     if friction:
-        text+='  State      |F_T|'
+        # mortar: tangential traction (like the pressure), otherwise force
+        text+='  State      |t_T|' if mortar else '  State      |F_T|'
+    if mortar:
+        text+='     Pressure'
     print(text)
     for ii,node in enumerate(contact.slave_nodes):
         text='%6i  %+8.4E' %(node,contact.gap[ii])
@@ -65,6 +90,8 @@ def output_contact(ndm,ndf,contact,fcont):
         if friction:
             text+='  %-5s  %8.4E' %(['open','stick','slip'][contact.state[ii]],
                                     np.linalg.norm(contact.tforce[ii]))
+        if mortar:
+            text+='  %+8.4E' %contact.pressure[ii]
         print(text)
     print('\n')
 

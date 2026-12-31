@@ -11,7 +11,7 @@ from src_FEM.main.structs import *
 import sys
 import numpy as np
 
-def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
+def input_data(nmat,nel,nen,ndm,ndf,nst,nqp,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
         solveparameter,rotdofs=None):
@@ -19,6 +19,9 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     #          {(node, abaqus dof): global dof index}, see
     #          coupling_constraint.py (None: no additional dofs)
     
+    # nen,nst,nqp: number of nodes, state variables and Gauss points, lists
+    #              with one entry per element
+
     # include solveparameter
     solveParam=solve_param()
     solveParam.dt=solveparameter[0]
@@ -51,24 +54,28 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     for e in range(nel):
         elements[e].mat=mat[material_number[e]-1]
         #
-        elements[e].cn=[0]*nen
-        for ii in range(nen):
+        nene=nen[e]
+        elements[e].nen=nene
+        elements[e].nst=nst[e]
+        elements[e].nqp=nqp[e]
+        elements[e].cn=[0]*nene
+        for ii in range(nene):
             elements[e].cn[ii]=connectivity[e][ii]
             #
-        elements[e].edof=[[0 for i in range(nen)] for j in range(ndf)]
-        for ii in range(nen):
+        elements[e].edof=[[0 for i in range(nene)] for j in range(ndf)]
+        for ii in range(nene):
             for jj in range(ndf):
                 elements[e].edof[jj][ii]=ndf*connectivity[e][ii]+jj-ndf
 
         # coordinates
-        elements[e].Xe= [[0 for i in range(nen)] for j in range(ndm)]    
-        for ii in range(nen):
+        elements[e].Xe= [[0 for i in range(nene)] for j in range(ndm)]    
+        for ii in range(nene):
             for jj in range(ndm):
                 elements[e].Xe[jj][ii]=X1[connectivity[e][ii]-1][jj]
                     #
         # initializing state variables
-        elements[e].statVar=[0 for i in range(nst)]
-        elements[e].statVar0=[0 for i in range(nst)] 
+        elements[e].statVar=[0 for i in range(nst[e])]
+        elements[e].statVar0=[0 for i in range(nst[e])] 
     
     # define vector with all dofs
     if rotdofs is None:
@@ -125,11 +132,17 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
 #                (x-center).d>=0 is a contact surface (None: full circle)
 #
 #   'nts'   : [penalty,slave_nodes,'nts',master_segments]
-#       node-to-segment contact between deformable bodies (only 2d)
-#       master_segments: list of node pairs [n1,n2] (node numbers starting
-#                at 1) describing the master surface, ordered counter
-#                clockwise around the master body (outward normal on the
-#                right hand side of n1 -->> n2)
+#       node-to-segment contact between deformable bodies (2d), node-to-
+#       surface contact (3d)
+#       master_segments: 2d: list of node pairs [n1,n2] (node numbers
+#                starting at 1) describing the master surface, ordered
+#                counter clockwise around the master body (outward normal
+#                on the right hand side of n1 -->> n2); 3d: faces
+#                [n1,n2,n3,n4] with outward normal (x3-x1)x(x4-x2)
+#
+#   'mortar': [penalty,slave_nodes,'mortar',master_faces,slave_faces]
+#       surface-to-surface (mortar) contact between deformable bodies (3d),
+#       faces [n1,n2,n3,n4] with outward normal (x3-x1)x(x4-x2)
 #
 # If no contact is defined (contactparameter=None), None is returned.
 #
@@ -167,14 +180,34 @@ def input_contact(ndm,nnp,contactparameter,friction=None):
         if contact.radius<=0.0:
             sys.exit('Error: radius of rigid circle has to be positive')
     elif contact.type=='nts':
-        if ndm!=2:
-            sys.exit('Error: node-to-segment contact only implemented in 2d')
+        if ndm not in [2,3]:
+            sys.exit('Error: node-to-segment contact only implemented in 2d '
+                     'and 3d')
         contact.master_segments=[[int(nn) for nn in seg]
                                  for seg in contactparameter[3]]
         for seg in contact.master_segments:
+            if len(seg)!=(2 if ndm==2 else 4):
+                sys.exit('Error: master segments need %i nodes in %id'
+                         %(2 if ndm==2 else 4,ndm))
             for nn in seg:
                 if nn<1 or nn>nnp:
                     sys.exit('Error: master node %i does not exist' %nn)
+        contact.segment=np.zeros(len(contact.slave_nodes),dtype=int)
+    elif contact.type=='mortar':
+        if ndm!=3:
+            sys.exit('Error: surface-to-surface contact only implemented in '
+                     '3d')
+        contact.master_segments=[[int(nn) for nn in f]
+                                 for f in contactparameter[3]]
+        contact.slave_faces=[[int(nn) for nn in f]
+                             for f in contactparameter[4]]
+        for f in contact.master_segments+contact.slave_faces:
+            if len(f)!=4:
+                sys.exit('Error: surface-to-surface contact needs faces with '
+                         '4 nodes')
+            for nn in f:
+                if nn<1 or nn>nnp:
+                    sys.exit('Error: contact node %i does not exist' %nn)
         contact.segment=np.zeros(len(contact.slave_nodes),dtype=int)
     else:
         sys.exit('Error: contact type %s not defined' %contact.type)

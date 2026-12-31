@@ -40,7 +40,10 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.contact.friction import nts_friction, OPEN, SLIP
+from src_FEM.contact.penalty_contact_nts3d import contact_nts3d
 
 
 def nts_kinematics(xs,x1,x2):
@@ -70,8 +73,11 @@ def nts_element(xs,x1,x2,eps):
 
 def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
 
+    if ndm==3:
+        # 3d: node-to-surface contact with bilinear master faces
+        return contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K)
     if ndm!=2:
-        raise SystemExit('Error: node-to-segment contact only in 2d')
+        raise SystemExit('Error: node-to-segment contact only in 2d and 3d')
 
     eps=contact.penalty
     x=lambda node: X1[node-1,0:2]+u[[(node-1)*ndf,(node-1)*ndf+1],0]
@@ -118,7 +124,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
             (fc,Kc,xi,g)=nts_element(xs,x(n1),x(n2),eps)
             cdofs=dofs(ns)+dofs(n1)+dofs(n2)
             fcont[cdofs]+=fc
-            K[np.ix_(cdofs,cdofs)]+=Kc
+            add_to_matrix(K,cdofs,Kc)
 
             if mu>0.0:
                 xi0=anchor(contact,ii,jj,ns,n1,n2,x,x_n)
@@ -128,7 +134,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
                     0.0 if s_prev is None else s_prev)
                 contact.slipdir[ii]=np.sign(t) if state==SLIP else None
                 fcont[cdofs]+=ff
-                K[np.ix_(cdofs,cdofs)]+=Kf
+                add_to_matrix(K,cdofs,Kf)
                 contact.state[ii]=state
                 contact.tforce[ii]=t
                 contact.hist_trial[ii]=(jj,xi0_new)
