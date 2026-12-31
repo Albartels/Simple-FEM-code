@@ -239,7 +239,10 @@ def test_matching_meshes_homogeneous(tmp_path):
     text, gA, gB = two_blocks((2, 2, 2), (2, 2, 2),
                               x_upper=((0, 0, 1-d), (1, 1, 2-d)),
                               penalty=1e8, p=p)
+    # round-off of the residual with this penalty: about 1e-7
+    text = text.replace('15, 1e-9', '15, 1e-6')
     res, out = run(tmp_path, text)
+    assert res['cutbacks'] == 0
     for k in range(gA.shape[2]):
         for node in gA[:, :, k].ravel():
             assert uz(res, node) == pytest.approx(p/E*k/2, abs=1e-8)

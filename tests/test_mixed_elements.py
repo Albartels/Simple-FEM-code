@@ -234,9 +234,8 @@ def test_warning_nearly_singular(tmp_path, capsys):
             '*STEP\n*STATIC\n1., 1.\n*CLOAD\n4, 1, 1.\n*END STEP\n')
     fem(write(tmp_path, text % '.5, .5, 2.'), str(tmp_path))
     assert 'nearly singular' not in capsys.readouterr().out
-    try:
+    # singularity found by the solver, or warning and no convergence
+    with pytest.raises(SystemExit) as e:
         fem(write(tmp_path, text % '.38, .49, .31'), str(tmp_path))
-    except SystemExit as e:             # singularity found by the solver
-        assert 'singular' in str(e)
-    else:
-        assert 'nearly singular' in capsys.readouterr().out
+    assert 'singular' in str(e.value) or \
+        'nearly singular' in capsys.readouterr().out
