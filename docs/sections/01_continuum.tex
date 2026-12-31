@@ -1,0 +1,200 @@
+%==============================================================================
+\section{Continuum Mechanics with Contact}\label{sec:cont}
+
+\subsection{Kinematics (geometrically linear theory)}\label{sec:kin}
+
+The code uses small strain theory. The linearized strain tensor is the
+symmetric part of the displacement gradient
+\begin{equation}
+  \te\varepsilon=\sym(\nabla\ve u)=\tfrac12\big(\nabla\ve u+\nabla\ve u^T\big),
+  \qquad \varepsilon_{ij}=\tfrac12\,(u_{i,j}+u_{j,i}).
+\end{equation}
+Special cases:
+\begin{itemize}
+\item \emph{Plane strain (2D, CPE4):} $\varepsilon_{i3}=0$. Internally,
+  $3\times3$ tensors are always used (\code{tdm=3}); the out-of-plane
+  components stay zero. The stress $\sigma_{33}=\lambda\tr\te\varepsilon$
+  follows automatically and is written to the output.
+\item \emph{Truss (1D, T1D2):} $\varepsilon=\dd u/\dd X$.
+\end{itemize}
+
+\textbf{Exception: contact.} The contact kinematics (gap, normal, projection)
+is evaluated in the \emph{current configuration} $\ve x=\ve X+\ve u$. The
+overall problem is therefore nonlinear -- even for linear elastic material
+(contact status, rotation of the master segments, friction) -- and is solved
+with Newton's method.
+
+\subsection{Equilibrium and boundary conditions (strong form)}\label{sec:strong}
+
+Find the displacement field $\ve u$ in the domain $\Omega$ such that
+\begin{equation}
+  \operatorname{div}\te\sigma+\ve b=\ve 0\ \text{in }\Omega,\qquad
+  \ve u=\bar{\ve u}\ \text{on }\Gamma_u,\qquad
+  \te\sigma\ve n=\bar{\ve t}\ \text{on }\Gamma_t,
+\end{equation}
+together with the contact conditions on the contact surface $\Gamma_c$
+(Section~\ref{sec:contact}) and the constraints (Section~\ref{sec:constr}).
+The analysis is quasi-static: the dynamic force vector \code{fdyn} is
+provided in the code but is identically zero.
+
+The loading is controlled by a load factor $\lambda(t)$ (piecewise linear
+load curve, \code{*AMPLITUDE}, constant outside the defined range):
+\begin{equation}
+  \bar{\ve u}(t)=\lambda(t)\,\hat{\ve u},\qquad
+  \bar{\ve F}(t)=\lambda(t)\,\hat{\ve F},\qquad
+  \ve u_R(t)=\lambda(t)\,\hat{\ve u}_R\quad\text{(rigid body)}.
+\end{equation}
+The body force $\ve b$ (\code{*DLOAD}) is \emph{not} scaled with
+$\lambda(t)$; it acts fully in every increment.
+
+\subsection{Material law: Hooke (isotropic, linear elastic)}\label{sec:mat}
+
+From the strain energy density
+\begin{equation}
+  \psi(\te\varepsilon)=\mu\,\te\varepsilon:\te\varepsilon
+  +\tfrac12\lambda\,(\tr\te\varepsilon)^2
+\end{equation}
+follow the stress and the material tangent
+\begin{align}
+  \te\sigma&=\frac{\partial\psi}{\partial\te\varepsilon}
+  =2\mu\,\te\varepsilon+\lambda\tr(\te\varepsilon)\,\ve I,\\
+  \Cbb_{ijkl}&=\frac{\partial\sigma_{ij}}{\partial\varepsilon_{kl}}
+  =\mu\,(\delta_{ik}\delta_{jl}+\delta_{il}\delta_{jk})+\lambda\,\delta_{ij}\delta_{kl},
+\end{align}
+with the Lamé constants from Young's modulus $E$ and Poisson's ratio $\nu$
+\begin{equation}
+  \mu=\frac{E}{2(1+\nu)},\qquad \lambda=\frac{E\nu}{(1+\nu)(1-2\nu)}.
+\end{equation}
+For the truss (T1D2), $\sigma=E\varepsilon$ with the cross section area $A$
+from \code{*SOLID SECTION}.
+
+\subsection{Contact mechanics}\label{sec:contact}
+
+\subsubsection{Normal contact: Signorini conditions and penalty regularization}
+
+For a point of the slave surface, the normal gap $g_N$ to the master surface
+is defined ($g_N<0$: penetration). With the contact pressure $p_N$, the
+Kuhn-Tucker (Signorini) conditions read
+\begin{equation}
+  g_N\ge0,\qquad p_N\ge0,\qquad p_N\,g_N=0.
+\end{equation}
+Instead of enforcing the inequality exactly, a small penetration is allowed
+and penalized:
+\begin{equation}
+  \Pi_c=\tfrac12\,\epsilon_N\sum\mac{-g_N}^2,\qquad
+  p_N=\epsilon_N\mac{-g_N},\qquad \mac{x}=\max(x,0).
+\end{equation}
+For $\epsilon_N\to\infty$ the solution converges to the Signorini solution;
+the remaining penetration is $|g_N|=p_N/\epsilon_N$.
+
+Implemented master geometries:
+
+\begin{center}
+\begin{tabular}{>{\raggedright}p{0.38\textwidth}>{\raggedright}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}}
+\toprule
+Type & Gap $g_N$ & Normal $\ve n$\\
+\midrule
+rigid plane (1D point, 2D line, 3D plane) & $(\ve x-\ve X_R(t))\cdot\ve n$ & constant, given\\
+rigid circle / sphere, center $\ve c(t)$, radius $R$ & $\norm{\ve x-\ve c}-R$ & $(\ve x-\ve c)/\norm{\ve x-\ve c}$\\
+deformable body (2D, node-to-segment) & $(\ve x_s-\ve x_1)\cdot\ve n$ & $\ve n=(a_2,-a_1)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The rigid body is translated by $\ve X_R(t)=\ve X_R+\lambda(t)\hat{\ve u}_R$.
+For the circle, the contact surface can be restricted to a half circle
+$(\ve x-\ve c)\cdot\ve d\ge0$.
+
+\subsubsection{Tangential contact: Coulomb friction}\label{sec:coulomb}
+
+With the tangential traction $\ve t_T$ and the slip rate $\dot{\ve g}_T^s$,
+Coulomb's law reads
+\begin{equation}
+  f(\ve t_T,p_N)=\norm{\ve t_T}-\mu_f\,p_N\le0,\qquad
+  \dot{\ve g}_T^s=\dot\gamma\,\frac{\ve t_T}{\norm{\ve t_T}},\qquad
+  \dot\gamma\ge0,\qquad \dot\gamma\,f=0.
+\end{equation}
+
+\textbf{Penalty regularization (analogy to elasto-plasticity).}
+The tangential gap is split additively into an elastic (stick) and a plastic
+(slip) part, $\ve g_T=\ve g_T^e+\ve g_T^s$, with $\ve t_T=\epsilon_T\,\ve g_T^e$.
+In practice, an \emph{anchor point} (stick point) on the master surface is
+stored for every contact node; $\ve g_T$ is the tangential distance of the
+slave node to its anchor point. Implicit Euler scheme (return mapping):
+\begin{equation}
+  \ve t^{tr}=\epsilon_T\,\ve g_T,\quad
+  f^{tr}=\norm{\ve t^{tr}}-\mu_f p_N
+  \quad\Rightarrow\quad
+  \ve t_T=\begin{cases}
+    \ve t^{tr} & f^{tr}\le0\quad\text{(stick)},\\[3pt]
+    \mu_f\,p_N\,\dfrac{\ve t^{tr}}{\norm{\ve t^{tr}}} & f^{tr}>0\quad\text{(slip)}.
+  \end{cases}
+\end{equation}
+During slip, the anchor point is moved such that $\epsilon_T\ve g_T=\ve t_T$.
+The anchor point is a \emph{history variable}: it is only updated after
+convergence of an increment. Friction is path dependent; the solution depends
+on the load incrementation.
+
+\subsection{Weak form (principle of virtual displacements)}\label{sec:weak}
+
+With the test function $\delta\ve u$ ($\delta\ve u=\ve 0$ on $\Gamma_u$):
+\begin{equation}
+  G(\ve u,\delta\ve u)=
+  \underbrace{\int_\Omega\te\sigma:\delta\te\varepsilon\dd V}_{\text{internal work}}
+  -\underbrace{\int_\Omega\ve b\cdot\delta\ve u\dd V}_{\text{body force}}
+  -\underbrace{\sum\bar{\ve F}\cdot\delta\ve u}_{\text{nodal loads}}
+  +\underbrace{\sum_{\text{active}}\epsilon_N g_N\,\delta g_N}_{\text{normal contact}}
+  +\underbrace{\sum_{\text{active}}\ve t_T\cdot\delta\ve g_T}_{\text{friction}}=0.
+\end{equation}
+In the frictionless case this is the first variation of the total potential
+\begin{equation}
+  \Pi(\ve u)=\int_\Omega\psi(\te\varepsilon)\dd V-\int_\Omega\ve b\cdot\ve u\dd V
+  -\sum\bar{\ve F}\cdot\ve u+\Pi_c.
+\end{equation}
+Friction has no potential (non-conservative); the tangent is therefore
+non-symmetric during slip.
+
+The linearization $\Delta G$ in direction $\Delta\ve u$ gives the tangent
+stiffness for Newton's method (Section~\ref{sec:newton}). For contact,
+\begin{equation}
+  \Delta(\epsilon_N g_N\,\delta g_N)=\epsilon_N\,\delta g_N\,\Delta g_N
+  +\epsilon_N\,g_N\,\Delta\delta g_N,
+\end{equation}
+where the second term contains the change of the normal (circle, rotating
+master segment).
+
+\subsection{Linear constraints: tie and couplings}\label{sec:constr}
+
+All constraints have the form
+\begin{equation}
+  \ve u_s=\ve C\,\ve u_m\qquad(\text{dependent}=\text{coefficients}\times\text{independent dofs}).
+\end{equation}
+\begin{itemize}
+\item \textbf{Tie} (rigidly connecting independently meshed parts, as
+  \code{*TIE} in Abaqus): displacement continuity $\ve u^{(s)}=\ve u^{(m)}$ on
+  the interface, either point-wise (node-to-surface) or in an integral sense
+  (surface-to-surface, mortar):
+  \begin{equation}
+    \int_{\Gamma_c}\delta\te\lambda\cdot\big(\ve u^{(s)}-\ve u^{(m)}\big)\dd A=0.
+  \end{equation}
+\item \textbf{Kinematic coupling (RBE2):} the coupling nodes follow the
+  linearized rigid body motion of a reference node $R$ with displacement
+  $\ve u_R$ and small rotation $\te\theta_R$:
+  \begin{equation}
+    \ve u_i=\ve u_R+\te\theta_R\times(\ve X_i-\ve X_R).
+  \end{equation}
+\item \textbf{Distributing coupling (RBE3):} the reference node moves with the
+  weighted average of the coupling nodes (weights $w_i$, $\sum w_i=1$,
+  center $\ve X_c=\sum w_i\ve X_i$, $\ve r_i=\ve X_i-\ve X_c$):
+  \begin{align}
+    \te\theta_R&=\ve J^{-1}\sum_i w_i\,\ve r_i\times\ve u_i,\qquad
+    \ve J=\sum_i w_i\big(\norm{\ve r_i}^2\ve I-\ve r_i\otimes\ve r_i\big),\\
+    \ve u_R&=\sum_i w_i\,\ve u_i+\te\theta_R\times(\ve X_R-\ve X_c).
+  \end{align}
+  $\te\theta_R$ is the rotation of the rigid body motion which best
+  approximates the nodal displacements in a weighted least squares sense.
+  Forces and moments at the reference node are distributed statically
+  equivalent ($\ve C^T$); no additional stiffness is introduced.
+\end{itemize}
+The constraints are fulfilled exactly by eliminating the dependent dofs (no
+Lagrange multipliers, no penalty), see Section~\ref{sec:elim}.

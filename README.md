@@ -3,6 +3,8 @@
 ### A simple Finite Element Code for testing material routines and material models
 The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
 
+The theory and code documentation (continuum mechanics with contact, finite element discretization and assembly, positions in the code) is given in [`docs/documentation.md`](docs/documentation.md) (Markdown, with links to the code) and [`docs/documentation.pdf`](docs/documentation.pdf) (PDF). The LaTeX source is `docs/documentation.tex` with one file per chapter in `docs/sections/`; build it with `cd docs && pdflatex documentation.tex && pdflatex documentation.tex`.
+
 ### Restrictions of the Finite Element Code
 Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface and surface-to-surface (mortar) contact between deformable bodies in 3D (see below). 
 
@@ -71,7 +73,7 @@ Supported keywords:
 | `*ELASTIC` | E [, nu] |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
 | `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
-| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements, not for `*HERTZ`) |
+| `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, only `CPE4` and `C3D8`): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
 | `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
