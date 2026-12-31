@@ -3,7 +3,8 @@
 ###############################################################################
 # Simple FE-code for developing material routines
 # (optional: penalty contact with rigid body or between deformable bodies,
-#  tie constraints and couplings = master-slave coupling of nodes)
+#  tie constraints and couplings = master-slave coupling of nodes,
+#  bolt pretension)
 # The code is written using free accessible python libaries
 # (numpy,scipy,time,sys,vtk), where vtk is not default installed usually.
 # For the output .vtu files are generated which can be viewed using paraview.
@@ -37,6 +38,7 @@
 #   python FEM.py examples/coupling_3d.inp           # RBE2/RBE3 (3d)
 #   python FEM.py examples/tie_contact_coupling_2d.inp  # tie+contact+RBE3
 #   python FEM.py examples/tie_contact_coupling_2pairs_2d.inp  # 2 pairs
+#   python FEM.py examples/bolt_pretension_3d.inp    # bolted joint
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
 #   python FEM.py -h                                 # help
 #
@@ -70,6 +72,9 @@ from src_FEM.main.tie_constraint import tie_preprocessing, \
     tie_transformation, enforce_tie, tie_forces, constraint_reactions
 from src_FEM.main.coupling_constraint import rotation_dofs, \
     coupling_preprocessing, dof_name
+from src_FEM.main.pretension import pretension_constraints, pretension_dof, \
+    is_locked, tightening_force, next_tightening, pretension_results, \
+    output_pretension
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.contact.penalty_contact_nts import contact_nts
 from src_FEM.contact.penalty_contact_mortar3d import contact_mortar3d
@@ -94,7 +99,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         material_number,material,
         drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
         solveparameter,contactparameter,ties,couplings,
-        steps]=read_inp(input_file)
+        pretensions,steps]=read_inp(input_file)
 
     # additional rotational dofs of the coupling reference nodes
     [rotdofs,nrot]=rotation_dofs(couplings,ndm,ndf,nnp)
@@ -114,11 +119,19 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         solveparameter,rotdofs)
     nall=numallDofs
 
-    # all constraints (ties, couplings): transformation u = T u_I
-    # (None: no constraints)
-    tie=tie_transformation(tie_constr+cpl_constr,ndf,nnp,drltDofs,nall)
-    if tie is not None:
-        tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
+    # all constraints (ties, couplings, pre-tension sections):
+    # transformation u = T u_I  (None: no constraints)
+    # lockedDofs: adjustments of tightened bolts, which are fixed at their
+    # current value (in addition to the dirichlet dofs)
+    constraints=tie_constr+cpl_constr+pretension_constraints(pretensions,ndf)
+    def transformation(drltDofs,lockedDofs):
+        tie=tie_transformation(constraints,ndf,nnp,drltDofs+lockedDofs,nall)
+        if tie is not None:
+            tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
+        return tie
+    lockedDofs=[]
+    tie=transformation(list(drltDofs),lockedDofs)
+    bolt_history=[]
 
     # contact definition: one contact object per contact pair (list)
     contacts=[]
@@ -191,11 +204,13 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
         if set(drltDofs)!=set(drlt_prev):
             freeDofs=list(set(allDofs)-set(drltDofs))
             numfreeDofs=len(freeDofs)
-            tie=tie_transformation(tie_constr+cpl_constr,ndf,nnp,drltDofs,
-                                   nall)
-            if tie is not None:
-                tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
+            tie=transformation(drltDofs,lockedDofs)
         drlt_prev=list(drltDofs)
+
+        # bolts which are tightened in this step
+        for p in pretensions:
+            if p['step']==kstep:
+                p['start']=total_time
 
         # nodal loads (from v0 to v1, with an amplitude: changed loads
         # a(t)*v1, removed loads linearly to zero, others constant)
@@ -264,6 +279,12 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 tot_time=t+dt
             if tot_time>T*(1.0-1.0e-9):
                 tot_time=T
+            # an increment has to end at the tightening time of a bolt
+            # (after a cutback the times are not multiples of dt any more)
+            t_v=next_tightening(pretensions,total_time+t,total_time+tot_time)
+            if t_v is not None:
+                tot_time=t_v-total_time
+                uniform=False
             dt_inc=tot_time-t
             (load_factor,drlt_u,neum_f)=step_values(tot_time)
             print('Load Time: %6.4f   Step: %2i' %(tot_time,inc+1))
@@ -272,6 +293,16 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
             # rhs: forces due to neumann load fsur
             fsur=np.zeros(nall)
             fsur[neumDofs]=neum_f
+
+            # bolt pretension: force during tightening, afterwards locked
+            for p in pretensions:
+                fsur[pretension_dof(p,ndf)]=tightening_force(
+                    p,total_time+tot_time)
+            locked=[pretension_dof(p,ndf) for p in pretensions
+                    if is_locked(p,total_time+tot_time)]
+            if locked!=lockedDofs:
+                lockedDofs=locked
+                tie=transformation(drltDofs,lockedDofs)
 
             # dirichlet boundary: prescribed values for current time
             u[drltDofs,0]=drlt_u
@@ -420,9 +451,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 freac[drltDofs]=-(fint[drltDofs]+fvol[drltDofs]
                                   +fsur[drltDofs]+fdyn[drltDofs]
                                   +fcont[drltDofs])
-            elif len(drltDofs)>0:
-                freac[drltDofs]=constraint_reactions(
-                    fint+fvol+fsur+fdyn+fcont,tie,drltDofs)
+            elif len(drltDofs+lockedDofs)>0:
+                freac[drltDofs+lockedDofs]=constraint_reactions(
+                    fint+fvol+fsur+fdyn+fcont,tie,drltDofs+lockedDofs)
 
             # constraint forces (ties, couplings) on dependent and master
             # nodes
@@ -458,6 +489,11 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 output_reference_nodes(ndm,ndf,couplings,rotdofs,u[:,0],
                                        fsur+freac,ftie)
 
+            if len(pretensions)>0:
+                bolt_history.append(pretension_results(pretensions,ndf,
+                    total_time+tot_time,u[:,0],fsur,freac))
+                output_pretension(bolt_history[-1])
+
             # rigid bodies: one .vtp file per rigid surface (with several
             # contact pairs the name of the rigid surface is added)
             written=set()
@@ -478,6 +514,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                         'cutbacks':ncut,'u':u[:,0].copy(),
                         'freac':freac.copy(),'fsur':fsur.copy(),
                         'fcont':fcont.copy(),
+                        'pretension':bolt_history[-1] if bolt_history else [],
                         'contacts':[{'state':np.copy(getattr(c,'state',[])),
                                      'tforce':np.copy(getattr(c,'tforce',[])),
                                      'gap':np.copy(c.gap)}
@@ -494,7 +531,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
                 'elements':elements,'couplings':couplings,'ties':ties,
                 'constraints':tie,'contacts':contacts,'fcont':fcont,
                 'time':total_time,'increments':inc,'cutbacks':ncut_all,
-                'steps':history}
+                'steps':history,'pretension':bolt_history}
     return u[:,0]
 
 
