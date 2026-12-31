@@ -87,7 +87,7 @@ def test_one_point_and_several_points(ndm, nen):
                                          (3, 8, 8)])
 def test_integration(ndm, nen, nqp):
     # int N_a dxi = 2^ndm/nen
-    w, q = gaussintegrationdata(ndm, nqp)
+    w, q = gaussintegrationdata(ndm, nen, nqp)
     assert np.allclose(w @ shape_function(ndm, nen, q)[0], 2.0**ndm/nen,
                        atol=1e-14)
 

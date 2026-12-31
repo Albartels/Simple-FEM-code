@@ -933,8 +933,8 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Gauss points and weights | 2.2 | [`ansatz_function.py:23`](../src_FEM/element/ansatz_function.py#L23) |
-| Shape functions $N_A$, $\partial N_A/\partial\xi$ (1D/2D/3D) | 2.1 | [`ansatz_function.py:85`](../src_FEM/element/ansatz_function.py#L85) (corner coordinates: l. 72) |
+| Gauss points and weights | 2.2 | [`ansatz_function.py:28`](../src_FEM/element/ansatz_function.py#L28) |
+| Shape functions $N_A$, $\partial N_A/\partial\xi$ (1D/2D/3D) | 2.1 | [`ansatz_function.py:135`](../src_FEM/element/ansatz_function.py#L135) (corner coordinates: l. 95) |
 | Lamé constants $\mu,\lambda$ | 1.3 | [`hook_material.py:26-28`](../src_FEM/element/hook_material.py#L26-L28) |
 | $\boldsymbol\sigma = 2\mu\boldsymbol\varepsilon+\lambda\,\mathrm{tr}\boldsymbol\varepsilon\,\mathbf I$ | 1.3 | [`hook_material.py:33`](../src_FEM/element/hook_material.py#L33) |
 | $\mathbb C_{ijkl}$ | 1.3 | [`hook_material.py:34-35`](../src_FEM/element/hook_material.py#L34-L35) |
@@ -947,7 +947,7 @@ for every step, for every increment:       *STEP, *STATIC
 | $\mathbf f^{vol}_{e,A}$ | 2.3 | [`element_linear_elastic.py:95`](../src_FEM/element/element_linear_elastic.py#L95) |
 | $\mathbf f^{int}_{e,A}$ | 2.3 | [`element_linear_elastic.py:96-97`](../src_FEM/element/element_linear_elastic.py#L96-L97) |
 | $K_{e,AiBj}=\int N_{A,k}\mathbb C_{ikjl}N_{B,l}\mathrm dV$ (`Ke4`, `einsum`) | 2.3 | [`element_linear_elastic.py:22`](../src_FEM/element/element_linear_elastic.py#L22), [`:102-103`](../src_FEM/element/element_linear_elastic.py#L102-L103) |
-| Voigt: $\mathbf B$ | 2.3 | [`ansatz_function.py:114-126`](../src_FEM/element/ansatz_function.py#L114-L126) |
+| Voigt: $\mathbf B$ | 2.3 | [`ansatz_function.py:168-180`](../src_FEM/element/ansatz_function.py#L168-L180) |
 | Voigt: $\boldsymbol\varepsilon=\mathbf B\,\mathbf u_e$, material call | 2.3 | [`element_linear_elastic_voigt.py:60`](../src_FEM/element/element_linear_elastic_voigt.py#L60) |
 | Voigt: $\mathbf f^{vol}_e$, $\mathbf f^{int}_e$, $\mathbf K_e=\int\mathbf B^T\hat{\mathbb C}\mathbf B\,\mathrm dV$ | 2.3 | [`element_linear_elastic_voigt.py:64-66`](../src_FEM/element/element_linear_elastic_voigt.py#L64-L66) |
 | Voigt: $\hat{\mathbb C}$, $\hat{\boldsymbol\sigma}=\hat{\mathbb C}\hat{\boldsymbol\varepsilon}$ | 2.3 | [`hook_material_voigt.py:23-25`](../src_FEM/element/hook_material_voigt.py#L23-L25) |
@@ -1003,7 +1003,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Shape functions line / quadrilateral of the master facets | 2.1/2.9a | [`ansatz_function.py:85`](../src_FEM/element/ansatz_function.py#L85) |
+| Shape functions line / quadrilateral of the master facets | 2.1/2.9a | [`ansatz_function.py:135`](../src_FEM/element/ansatz_function.py#L135) |
 | Projection onto line / quadrilateral (Newton) | 2.9a | [`tie_constraint.py:69`](../src_FEM/main/tie_constraint.py#L69), [`:80`](../src_FEM/main/tie_constraint.py#L80) |
 | Mortar integration rules | 2.2 | [`tie_constraint.py:110-121`](../src_FEM/main/tie_constraint.py#L110-L121) |
 | Clipping (Sutherland–Hodgman) | 2.9a | [`tie_constraint.py:130`](../src_FEM/main/tie_constraint.py#L130) |

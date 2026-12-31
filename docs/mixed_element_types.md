@@ -4,7 +4,9 @@ Analysis of the difficulties and implementation plan for Simple-FEM-code.
 Status: `T3D2` is implemented and can be combined with `C3D8`. For this purpose A1-A6, C1, E1, E2 and the type `T3D2` of step 3 are done.
 In addition, the force law `*HERTZ` is available for `T3D2` (nonlinear spring, e.g. as replacement of balls, see README).
 B2 is done as well, and `shape_function` is now also used by the 3D contact and the ties.
-Open are B1 and B3 in `gaussintegrationdata` (only necessary for triangle, tetrahedron and wedge) and the steps 2, 4, 5, 6.
+B1 and B3 are done: `gaussintegrationdata(ndm,nen,nqp)` selects the rule by the element shape. Shape functions and integration of the
+tetrahedra with 4 and 10 nodes are available, but not yet as element types `C3D4`, `C3D10` in the input file.
+Open are the steps 2, 4 (input, output, `C3D6`), 5, 6.
 Sections 1 and 2 describe the state before the change.
 
 ## 1. Summary

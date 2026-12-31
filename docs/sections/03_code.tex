@@ -76,8 +76,8 @@ Paths are given relative to \pos{src_FEM/}.
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:23}\\
-Shape functions $N_A$, $\partial N_A/\partial\xi$ (corner coordinates l.\,72) & \ref{sec:iso} & \pos{element/ansatz_function.py:85}\\
+Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:28}\\
+Shape functions $N_A$, $\partial N_A/\partial\xi$ (corner coordinates l.\,95) & \ref{sec:iso} & \pos{element/ansatz_function.py:135}\\
 Lamé constants $\mu,\lambda$ & \ref{sec:mat} & \pos{element/hook_material.py:26-28}\\
 $\te\sigma=2\mu\te\varepsilon+\lambda\tr\te\varepsilon\,\ve I$ & \ref{sec:mat} & \pos{element/hook_material.py:33}\\
 $\Cbb_{ijkl}$ & \ref{sec:mat} & \pos{element/hook_material.py:34-35}\\
@@ -90,7 +90,7 @@ Averaged stress, volume (\code{statVar}) & \ref{sec:elem} & \pos{element/element
 $\ve f^{vol}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:95}\\
 $\ve f^{int}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:96-97}\\
 $K_{e,AiBj}=\int N_{A,k}\Cbb_{ikjl}N_{B,l}\dd V$ (\code{Ke4}, \code{einsum}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:22}, \pos{:102-103}\\
-Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/ansatz_function.py:114-126}\\
+Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/ansatz_function.py:168-180}\\
 Voigt: $\te\varepsilon=\ve B\ve u_e$, material call & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:60}\\
 Voigt: $\ve f^{vol}_e$, $\ve f^{int}_e$, $\ve K_e=\int\ve B^T\hat{\Cbb}\ve B\dd V$ & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:64-66}\\
 Voigt: $\hat{\Cbb}$, $\hat{\te\sigma}=\hat{\Cbb}\hat{\te\varepsilon}$ & \ref{sec:elem} & \pos{element/hook_material_voigt.py:23-25}\\
@@ -158,7 +158,7 @@ Step length $\alpha$ & \ref{sec:stab} & \pos{contact/friction.py:190-197}\\
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Shape functions line / quadrilateral of the master facets & \ref{sec:iso}/\ref{sec:elim} & \pos{element/ansatz_function.py:85}\\
+Shape functions line / quadrilateral of the master facets & \ref{sec:iso}/\ref{sec:elim} & \pos{element/ansatz_function.py:135}\\
 Projection onto line / quadrilateral (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:69}, \pos{:80}\\
 Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:110-121}\\
 Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:130}\\
