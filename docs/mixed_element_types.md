@@ -1,9 +1,9 @@
 # Unterschiedliche Elementtypen in einer Rechnung
 
 Analyse der Schwierigkeiten und Umsetzungsplan für den Simple-FEM-code.
-Stand: `T3D2` ist umgesetzt und mit `C3D8` kombinierbar. Erledigt sind dafür A1-A6, E1, E2 und aus Schritt 3 der Typ `T3D2`.
+Stand: `T3D2` ist umgesetzt und mit `C3D8` kombinierbar. Erledigt sind dafür A1-A6, C1, E1, E2 und aus Schritt 3 der Typ `T3D2`.
 Zusätzlich gibt es für `T3D2` das Materialgesetz `*HERTZ` (nichtlineare Feder, z.B. als Ersatz für Kugeln, siehe README).
-Offen sind B1-B3 (erst für Dreieck, Tetraeder und Keil nötig), C1 (bisher nur eine Warnung) und die Schritte 2, 4, 5, 6.
+Offen sind B1-B3 (erst für Dreieck, Tetraeder und Keil nötig) und die Schritte 2, 4, 5, 6.
 Die Abschnitte 1 und 2 beschreiben den Zustand vor dem Umbau.
 
 ## 1. Kurzfassung
@@ -101,5 +101,4 @@ Schritt 1 ist Voraussetzung für alles Weitere. Schritte 2, 3 und 4 sind danach 
 
 1. Welche Elementtypen werden gebraucht? (Vorschlag: zuerst `CPE3` + `CPE4`)
 2. Wird Kontakt an 3D-Dreiecksflächen benötigt? (Schritt 6, größter Aufwand)
-3. `*DLOAD` nur auf das angegebene Elset ändert Ergebnisse von Eingabedateien, die ein Teil-Elset angeben, sich aber auf die heutige globale Wirkung verlassen.
-   (Vorschlag: korrigieren)
+3. `*DLOAD` nur auf das angegebene Elset: entschieden und umgesetzt.

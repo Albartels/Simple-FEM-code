@@ -184,11 +184,44 @@ def test_truss_needs_area(tmp_path, area, msg):
         read_inp(write(tmp_path, mixed_model(area=area)[0]))
 
 
-@pytest.mark.parametrize('elset,warning', [('SOLID', True), ('ONE', False)])
-def test_dload_warning(tmp_path, capsys, elset, warning):
-    text = mixed_model(extra='*DLOAD\n%s, BX, 1.\n' % elset)[0]
-    read_inp(write(tmp_path, text))
-    assert ('Warning: *DLOAD' in capsys.readouterr().out) == warning
+def test_dload_input(tmp_path):
+    # rows of b_vec: elements 1-8 (SOLID), 10 and 11 (TRUSS); the element
+    # numbers of the input file are renumbered, loads are summed up
+    extra = ('*DLOAD\nTRUSS, BX, 1.\nONE, BZ, 2.\n11, BX, 4.\n'
+             '*DLOAD\nSOLID, BY, 3.\n')
+    b = np.array([[0., 3., 2.]]*8+[[1., 0., 2.], [5., 0., 2.]])
+    text = mixed_model(extra=extra)[0]
+    assert np.array_equal(read_inp(write(tmp_path, text))[18], b)
+    text = mixed_model(trusses_first=True, extra=extra)[0]
+    assert np.array_equal(read_inp(write(tmp_path, text))[18],
+                          np.vstack([b[8:], b[:8]]))
+    # an element which is twice in the element set is loaded once
+    text = mixed_model(extra='*DLOAD\nTWICE, BX, 1.\n')[0].replace(
+        '*MATERIAL', '*ELSET, ELSET=TWICE\n1, SOLID\n*MATERIAL')
+    assert np.array_equal(read_inp(write(tmp_path, text))[18][:, 0],
+                          [1.]*8+[0.]*2)
+
+
+@pytest.mark.parametrize('elset,force', [('SOLID', 4.), ('BARS', 0.16),
+                                         ('ALL', 4.16), ('2', 1.)])
+def test_dload_only_on_elset(tmp_path, elset, force):
+    # reinforced block: volume of the block 4, of the bars 4*4*0.01
+    with open(os.path.join(EXAMPLES, 'reinforced_block_3d.inp')) as f:
+        text = f.read()
+    text = text.replace('*MATERIAL, NAME=CONCRETE',
+                        '*ELSET, ELSET=SOLID\nBLOCK\n*ELSET, ELSET=ALL\n'
+                        'BLOCK, BARS\n*MATERIAL, NAME=CONCRETE')
+    text = text.replace('*END STEP', '*DLOAD\n%s, BZ, -10.\n*END STEP'
+                        % elset)
+    res = fem(write(tmp_path, text), str(tmp_path), return_all=True)
+    # only the nodes of the loaded elements carry a volume force
+    grid = read_vtu(tmp_path/'model_2.vtu')
+    fvol = grid.GetPointData().GetArray('F_vol')
+    fz = np.array([fvol.GetTuple3(i)[2] for i in range(res['nnp'])])
+    assert fz.sum() == pytest.approx(-10.*force)
+    if elset == '2':
+        X = res['X1'][:, 0]
+        assert np.array_equal(fz != 0., (X > 0.5) & (X < 2.5))
 
 
 def test_warning_nearly_singular(tmp_path, capsys):
