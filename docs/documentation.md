@@ -299,10 +299,17 @@ Geometry and displacements are interpolated with the same shape functions:
 | T3D2 (truss or spring in 3D, see README) | 3 | 2 | $\tfrac12(1\pm\xi)$ | 1 |
 | CPE4 (plane strain) | 2 | 4 | $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ | 4 ($2\times2$) |
 | C3D8 (hexahedron) | 3 | 8 | $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ | 8 ($2\times2\times2$) |
+| C3D4 (linear tetrahedron) | 3 | 4 | $L_A$ | 1 |
+| C3D10 (quadratic tetrahedron) | 3 | 10 | corners $L_A(2L_A-1)$, edges $4L_AL_B$ | 4 |
 
 Node order in the parent element: counter-clockwise
 $(-1,-1),(1,-1),(1,1),(-1,1)$; for the hexahedron first the bottom
 ($\zeta=-1$), then the top face.
+
+The tetrahedra use the volume coordinates $L_1=1-\xi-\eta-\zeta$, $L_2=\xi$,
+$L_3=\eta$, $L_4=\zeta$ with $\xi,\eta,\zeta\ge0$ and $\xi+\eta+\zeta\le1$ (instead of
+$[-1,1]^3$); the weights of the Gauss points sum up to the volume $1/6$. Mid-side
+nodes of C3D10: 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4 (as in Abaqus and VTK).
 
 `shape_function(ndm,nen,xi)` is the only definition of the shape functions. It
 is used by the elements, the 3D contact and the ties, for one or several points
@@ -382,7 +389,7 @@ Local dof order: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, i.e. index
 
 #### Implementation in tensor and in Voigt notation
 
-The element routine for CPE4 and C3D8 exists in two versions, which are
+The element routine for CPE4, C3D8, C3D4 and C3D10 exists in two versions, which are
 selected per section:
 
 | `*SOLID SECTION` | Element routine | Material routine |
@@ -960,7 +967,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:203-208`](../src_FEM/main/read_inp.py#L203-L208) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:206-213`](../src_FEM/main/read_inp.py#L206-L213) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:65-68`](../src_FEM/main/get_input.py#L65-L68) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:86-105`](../src_FEM/main/get_input.py#L86-L105) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:32-95`](../src_FEM/main/assembly.py#L32-L95) |
@@ -1054,12 +1061,12 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:49-95`](../src_FEM/main/assembly.py#L49-L95).
 3. Register the element type or material parameters in
-   [`read_inp.py:203`](../src_FEM/main/read_inp.py#L203).
+   [`read_inp.py:206`](../src_FEM/main/read_inp.py#L206).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
    [`FEM.py:444-445`](../FEM.py#L444-L445).
 
-For a new material law of CPE4 and C3D8 without history variables, the element
+For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of
 `hook_material(tdm,mat_parameter,eps)`, which returns `(sig, EE)`, and call it in
 the element routine instead of `hook_material`. Start in tensor notation; a Voigt version (interface of

@@ -116,6 +116,10 @@ def split_section(model,section,faces_of_type):
     for e in model.element_order:
         (etype,cn)=model.elements[e]
         if sset.intersection(cn):
+            if len(cn)>2 and etype not in faces_of_type:
+                b.error('pre-tension surface %s: element %i (%s) at the '
+                        'section is not supported' %(section['surface'],e,
+                                                     etype))
             dist=(coor(cn).mean(axis=0)-X0).dot(normal)
             side[e]='A' if dist<0.0 else 'B'
 

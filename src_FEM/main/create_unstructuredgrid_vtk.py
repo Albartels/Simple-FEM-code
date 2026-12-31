@@ -15,7 +15,8 @@ import sys
 
 # vtk cell types: (ndm,nen) -->> cell type
 CELL_TYPES={(1,2):vtk.VTK_LINE,(2,4):vtk.VTK_QUAD,(3,2):vtk.VTK_LINE,
-            (3,8):vtk.VTK_HEXAHEDRON}
+            (3,8):vtk.VTK_HEXAHEDRON,(3,4):vtk.VTK_TETRA,
+            (3,10):vtk.VTK_QUADRATIC_TETRA}
 
 def create_unstructuredgrid_vtk(ndm,nel,nnp,X1,elements,
                                 unstructuredGrid):

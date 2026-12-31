@@ -73,7 +73,7 @@ Supported keywords:
 | `*ELASTIC` | E [, nu] |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
 | `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
-| `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, only `CPE4` and `C3D8`): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
+| `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, not for truss elements): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
 | `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
@@ -83,7 +83,7 @@ Supported keywords:
 | `*DLOAD [, AMPLITUDE=name]` | element/elset, BX/BY/BZ, value (body force per volume, acts only on these elements; several loads are summed up; only model data or first step) |
 | `*END STEP` | |
 
-Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `T3D2` (2-node truss in 3D), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Element types of the same dimension can be combined in one model, i.e. `T3D2` and `C3D8` (see below). In each step the prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise (models with one step) the only defined amplitude, otherwise a linear ramp over the step time (see *Several steps*). The keywords for contact, tie constraints and couplings are described below.
+Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `T3D2` (2-node truss in 3D), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron), `C3D4` and `C3D10` (tetrahedra with 4 and 10 nodes, see below). Element types of the same dimension can be combined in one model, i.e. `T3D2`, `C3D8`, `C3D4` and `C3D10` (see below). In each step the prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise (models with one step) the only defined amplitude, otherwise a linear ramp over the step time (see *Several steps*). The keywords for contact, tie constraints and couplings are described below.
 
 #### Automatic incrementation (cutback)
 If the Newton iteration of an increment does not converge within the maximum number of iterations (`*SOLVER CONTROLS`), the increment is repeated from the last converged state with half the time increment (cutback); the displacements, the state variables and the friction history of the failed attempt are discarded. With contact, an error of the linear solver (singular system, e.g. a contact which is not closed yet) is treated in the same way; without contact it is an error of the model and the analysis stops. After two increments with fast convergence (at most half the maximum number of iterations) the time increment is increased by the factor 1.5 up to the maximum time increment. The analysis stops with an error, if the time increment gets smaller than the minimum time increment.
@@ -112,6 +112,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `ball_springs_3d.inp` | two blocks connected by two preloaded balls (contact angle 45 degrees), modelled as springs with a Hertz force law |
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
+| `beam_tet10_3d.inp` | as `beam_3d.inp`, but with 10-node tetrahedra (`C3D10`), comparison with beam theory, `C3D8` and `C3D4` in the file header |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
@@ -132,6 +133,15 @@ In the folder `examples` the following boundary value problems are provided:
 | `bolt_pretension_3d.inp` | M10 bolt with two plates (quarter model): pretension, then operating load with locked bolt, mortar contact, comparison with VDI 2230 (run time several minutes) |
 
 Own boundary value problems can be defined in the same way.
+
+### Tetrahedra
+`C3D4` (linear, 1 Gauss point) and `C3D10` (quadratic, 4 Gauss points) use the same element routines as `C3D8`, also with `FORMULATION=VOIGT`. The node order is the one of Abaqus (`C3D10`: mid-side nodes 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4). Notes:
+
+- `C3D4` has constant strain and is much too stiff in bending and for a Poisson's ratio close to 0.5. `C3D10` is recommended (see `beam_tet10_3d.inp`).
+- `C3D10` with a body force: the corner nodes get -1/20 and the mid-side nodes 1/5 of the element load. This is correct.
+- `C3D4` and `C3D8` can be connected by common nodes. `C3D10` does not fit to linear elements (`C3D8`, `C3D4`): with common nodes there are gaps between the nodes, a warning is printed.
+- The element faces of tetrahedra are not available yet for ties, couplings, pre-tension sections and contact (error message). Node surfaces (`TYPE=NODE`) are possible as slave surface and for couplings. With `C3D10` the contact pressure is then not uniform, because every node has the same penalty.
+- `tet_mesh()` in `src_FEM/main/structured_mesh.py` splits a structured mesh of hexahedra into tetrahedra.
 
 ### Combining element types
 Truss elements (`T3D2`, `src_FEM/element/element_truss.py`) and hexahedrons (`C3D8`) can be used in one model, e.g. reinforcement bars or tension rods. They are connected by common nodes. Notes:
