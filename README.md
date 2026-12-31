@@ -77,7 +77,7 @@ Supported keywords:
 | `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword) |
 | `*BOUNDARY [, AMPLITUDE=name]` | node/nset, first dof [, last dof [, value]] or node/nset, ENCASTRE/PINNED |
 | `*CLOAD [, AMPLITUDE=name]` | node/nset, dof, value |
-| `*DLOAD [, AMPLITUDE=name]` | elset, BX/BY/BZ, value (body force) |
+| `*DLOAD [, AMPLITUDE=name]` | element/elset, BX/BY/BZ, value (body force per volume, acts only on these elements; several loads are summed up) |
 | `*END STEP` | |
 
 Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `T3D2` (2-node truss in 3D), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Element types of the same dimension can be combined in one model, i.e. `T3D2` and `C3D8` (see below). Only one step per model is supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
@@ -117,7 +117,7 @@ Truss elements (`T3D2`, `src_FEM/element/element_truss.py`) and hexahedrons (`C3
 - Every truss needs a `*SOLID SECTION` with its cross section area. A section may contain both element types, the area is only used for the trusses. The volume of the bars is not subtracted from the surrounding hexahedrons.
 - A truss only has axial stiffness. Displacements perpendicular to it have to be supported by other elements or boundary conditions; otherwise the calculation stops with an error message or (nearly singular system) gives a warning.
 - The stress in the .vtu file is the tensor `sigma t x t` (`t`: direction of the truss) for the trusses, its trace is the axial stress.
-- `*DLOAD` acts on all elements of the model, also if only a part of them is given (warning).
+- `*DLOAD` acts only on the given elements. For trusses it is a force per volume (cross section area times length); springs have no volume and carry no body force.
 
 The difficulties and the next steps for further element types are described in `docs/mixed_element_types.md`.
 

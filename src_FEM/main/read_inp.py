@@ -11,6 +11,7 @@
 #    solveparameter,contactparameter,ties,couplings)
 # nst, nen, nqp and connectivity: lists with one entry per element, because
 # different element types can be combined in one model
+# b_vec: body force vector of every element [nel x ndm]
 #
 # General rules (as in Abaqus):
 #   - lines starting with ** are comments
@@ -299,7 +300,7 @@ class Model():
         self.boundary=[]        # (node label, dof, value)
         self.rigid_boundary=[]  # (rigid surface, dof, value)
         self.cload=[]           # (node label, dof, value)
-        self.body_force=[]      # (component, value)
+        self.body_force=[]      # (element labels, component, value)
         self.node_surfaces={}   # name -->> node labels
         self.element_surfaces={}# name -->> list of (element label, face)
         self.rigid_surfaces={}  # name -->> dict
@@ -530,13 +531,10 @@ def read_model(blocks):
             for d,l in b.data:
                 if len(d)<3 or d[1].upper() not in ['BX','BY','BZ']:
                     b.error('*DLOAD needs: elset, BX|BY|BZ, value',l)
-                # body force vector is global in the code
-                loaded=element_list(model,b,[d[0]],l)
-                if len(set(loaded))<len(model.elements):
-                    print('Warning: *DLOAD on %s: the body force acts on all '
-                          'elements of the model' %d[0])
+                # the body force acts only on the given elements
+                loaded=sorted(set(element_list(model,b,[d[0]],l)))
                 comp=['BX','BY','BZ'].index(d[1].upper())
-                model.body_force.append((comp,to_float(b,d[2],l)))
+                model.body_force.append((loaded,comp,to_float(b,d[2],l)))
 
         elif kw=='END STEP':
             pass
@@ -868,13 +866,14 @@ def read_inp(filename):
     neum=np.array([[n,0,dof] for (n,dof) in cl],dtype=int).reshape(-1,3)
     neumLoad=np.array([cl[k] for k in cl],dtype=float)
 
-    # body force vector
-    b_vec=np.zeros(ndm)
-    for comp,value in model.body_force:
+    # body force vector of every element (several loads are summed up)
+    b_vec=np.zeros((nel,ndm))
+    for loaded,comp,value in model.body_force:
         if comp>=ndm:
             raise InputError('%s: body force component %s does not exist'
                              %(filename,['BX','BY','BZ'][comp]))
-        b_vec[comp]+=value
+        for e in loaded:
+            b_vec[el_id[e]-1,comp]+=value
 
     # solution parameter
     if model.static is None:

@@ -19,6 +19,7 @@ from src_FEM.element.element_spring import element_spring
 def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K):
     
+    # b_vec: body force vector of every element [nel x ndm]
     # loop over all elements
     for e in range(nel):
         
@@ -41,7 +42,7 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
             
             [fvole,fdyne,finte,Ke]=element_linear_elastic(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
             
         elif elements[e].mat.Element_type==2:
@@ -49,21 +50,21 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
             
             [fvole,fdyne,finte,Ke]=element_linear_elastic_1d(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
         elif elements[e].mat.Element_type==3:
             
             [fvole,fdyne,finte,Ke]=element_truss(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
         elif elements[e].mat.Element_type==4:
             
             [fvole,fdyne,finte,Ke]=element_spring(
                     e,ndm,ndf,nen,nqp,nst,
-                    elements[e].mat,b_vec,elements[e].Xe,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
         else:
