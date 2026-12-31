@@ -107,7 +107,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:206-213}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:211-218}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:65-68}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:86-105}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:32-95}\\
@@ -173,12 +173,12 @@ $\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:516
 Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:538}\\
 $\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:548}\\
 Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:558}\\
-Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:78}\\
-Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:88}\\
-Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:127}, \pos{:145}\\
-RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:248}\\
-RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:271-296}\\
-RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupling_constraint.py:304-325}\\
+Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:80}\\
+Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:90}\\
+Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:129}, \pos{:150}\\
+RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:253}\\
+RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:276-301}\\
+RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupling_constraint.py:309-330}\\
 \bottomrule
 \end{longtable}
 
@@ -216,7 +216,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:49-95}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:206}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:211}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
   done in \pos{FEM.py:444-445}.

@@ -807,7 +807,8 @@ position tolerance (default 5 % of the facet size) are not tied.
   ```
   Weights $w_i = A_i\,f(r_i/r_0)$ with tributary area $A_i$ and
   $f\in\{1,\ 1-x,\ 1-x^2,\ 1-3x^2+2x^3\}$ (UNIFORM, LINEAR, QUADRATIC, CUBIC),
-  normalized afterwards. In 2D only the rotation about $z$ is used;
+  normalized afterwards (C3D10 faces: corner nodes $A_i=0$, mid-side nodes $1/3$ of
+  the face area, as for a constant pressure). In 2D only the rotation about $z$ is used;
   $\mathbf J^{-1}$ is a pseudo-inverse, undefined rotations (all nodes on one
   line) lead to an error message.
 
@@ -967,7 +968,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:206-213`](../src_FEM/main/read_inp.py#L206-L213) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:211-218`](../src_FEM/main/read_inp.py#L211-L218) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:65-68`](../src_FEM/main/get_input.py#L65-L68) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:86-105`](../src_FEM/main/get_input.py#L86-L105) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:32-95`](../src_FEM/main/assembly.py#L32-L95) |
@@ -1025,12 +1026,12 @@ for every step, for every increment:       *STEP, *STATIC
 | Reaction forces $-(\mathbf T^T\mathbf R)_D$ | 2.9c | [`tie_constraint.py:538`](../src_FEM/main/tie_constraint.py#L538) |
 | $\mathbf u_s=\mathbf T_s\mathbf u_I$ | 2.9c | [`tie_constraint.py:548`](../src_FEM/main/tie_constraint.py#L548) |
 | Constraint forces | 2.9c | [`tie_constraint.py:558`](../src_FEM/main/tie_constraint.py#L558) |
-| Cross product matrix $[\mathbf r]_\times$ | 2.9b | [`coupling_constraint.py:78`](../src_FEM/main/coupling_constraint.py#L78) |
-| Rotational dofs of the reference nodes | 2.4 | [`coupling_constraint.py:88`](../src_FEM/main/coupling_constraint.py#L88) |
-| Tributary areas $A_i$, weight function $f$ | 2.9b | [`coupling_constraint.py:127`](../src_FEM/main/coupling_constraint.py#L127), [`:145`](../src_FEM/main/coupling_constraint.py#L145) |
-| RBE2: $\mathbf u_i=\mathbf u_R-[\mathbf r_i]_\times\boldsymbol\theta_R$ | 1.6/2.9b | [`coupling_constraint.py:248`](../src_FEM/main/coupling_constraint.py#L248) |
-| RBE3: $\mathbf X_c$, $\mathbf J$, $\mathbf J^{-1}$, $\mathbf G_i$ | 1.6/2.9b | [`coupling_constraint.py:271-296`](../src_FEM/main/coupling_constraint.py#L271-L296) |
-| RBE3: $\mathbf u_R$, $\boldsymbol\theta_R$ as constraints | 2.9b | [`coupling_constraint.py:304-325`](../src_FEM/main/coupling_constraint.py#L304-L325) |
+| Cross product matrix $[\mathbf r]_\times$ | 2.9b | [`coupling_constraint.py:80`](../src_FEM/main/coupling_constraint.py#L80) |
+| Rotational dofs of the reference nodes | 2.4 | [`coupling_constraint.py:90`](../src_FEM/main/coupling_constraint.py#L90) |
+| Tributary areas $A_i$, weight function $f$ | 2.9b | [`coupling_constraint.py:129`](../src_FEM/main/coupling_constraint.py#L129), [`:150`](../src_FEM/main/coupling_constraint.py#L150) |
+| RBE2: $\mathbf u_i=\mathbf u_R-[\mathbf r_i]_\times\boldsymbol\theta_R$ | 1.6/2.9b | [`coupling_constraint.py:253`](../src_FEM/main/coupling_constraint.py#L253) |
+| RBE3: $\mathbf X_c$, $\mathbf J$, $\mathbf J^{-1}$, $\mathbf G_i$ | 1.6/2.9b | [`coupling_constraint.py:276-301`](../src_FEM/main/coupling_constraint.py#L276-L301) |
+| RBE3: $\mathbf u_R$, $\boldsymbol\theta_R$ as constraints | 2.9b | [`coupling_constraint.py:309-330`](../src_FEM/main/coupling_constraint.py#L309-L330) |
 
 ### 3.4 Main data structures
 
@@ -1061,7 +1062,7 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:49-95`](../src_FEM/main/assembly.py#L49-L95).
 3. Register the element type or material parameters in
-   [`read_inp.py:206`](../src_FEM/main/read_inp.py#L206).
+   [`read_inp.py:211`](../src_FEM/main/read_inp.py#L211).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
    [`FEM.py:444-445`](../FEM.py#L444-L445).

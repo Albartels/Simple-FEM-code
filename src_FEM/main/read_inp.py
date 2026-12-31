@@ -118,7 +118,11 @@
 #                                        S2=n5-n8-n7-n6, S3=n1-n5-n6-n2,
 #                                        S4=n2-n6-n7-n3, S5=n3-n7-n8-n4,
 #                                        S6=n4-n8-n5-n1,
-#                                        C3D4 and C3D10: not available yet)
+#                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
+#                                        S3=n2-n4-n3, S4=n3-n4-n1,
+#                                        C3D10: with the mid-side nodes;
+#                                        C3D4, C3D10 only for couplings and
+#                                        pre-tension sections)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -200,6 +204,7 @@ import numpy as np
 
 from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 from src_FEM.main.pretension import split_section, TOL
+from src_FEM.main.help_functions import facet_area_vector
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -219,8 +224,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
-# tetrahedra: their (triangular) faces are not available yet for ties,
-# couplings, pre-tension sections and contact, see check_faces()
+# tetrahedra: their (triangular) faces are not available yet for ties and
+# contact, see check_faces()
 TET_TYPES=['C3D4','C3D10']
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
@@ -231,6 +236,10 @@ ELEMENT_FACES={
     'CPE4':{'S1':(0,1),'S2':(1,2),'S3':(2,3),'S4':(3,0)},
     'C3D8':{'S1':(0,1,2,3),'S2':(4,7,6,5),'S3':(0,4,5,1),
             'S4':(1,5,6,2),'S5':(2,6,7,3),'S6':(3,7,4,0)},
+    'C3D4':{'S1':(0,1,2),'S2':(0,3,1),'S3':(1,3,2),'S4':(2,3,0)},
+    # corner nodes, mid-side nodes of the edges 1-2, 2-3, 3-1 of the face
+    'C3D10':{'S1':(0,1,2,4,5,6),'S2':(0,3,1,7,8,4),
+             'S3':(1,3,2,8,9,5),'S4':(2,3,0,9,7,6)},
 }
 
 # default solver controls
@@ -1181,7 +1190,7 @@ def read_pretensions(model):
                     '*BOLT LOAD' %n)
         nodes.add(n)
         if c['surface'] in model.element_surfaces:
-            check_faces(model,c['surface'])
+            check_faces(model,c['surface'],tet=True)
         (pairs,normal)=split_section(model,c,ELEMENT_FACES)
         pretensions.append({'name':c['name'],'node':n,'pairs':pairs,
                             'normal':normal,'force':c['force'],
@@ -1351,7 +1360,8 @@ def read_couplings(model,node_id,ndm):
                 b.error('REF NODE %i not defined' %ref)
         # coupling surface: element or node surface
         if c['surface'] in model.element_surfaces:
-            facets=surface_facets(model,c['surface'],node_id,b,b.line)
+            facets=surface_facets(model,c['surface'],node_id,b,b.line,
+                                  tet=True)
             nodes=sorted({n for f in facets for n in f})
         elif c['surface'] in model.node_surfaces:
             facets=None
@@ -1373,24 +1383,25 @@ def read_couplings(model,node_id,ndm):
     return couplings
 
 
-def check_faces(model,name):
+def check_faces(model,name,tet=False):
     # stop, if a used element surface has faces which are not available
+    # tet: faces of tetrahedra (3 or 6 nodes) are possible
     (faces,bs)=model.element_surfaces[name]
     for (e,face,ls) in faces:
         etype=model.elements[e][0]
-        if etype in TET_TYPES:
+        if etype in TET_TYPES and not tet:
             bs.error('surface %s: the faces of tetrahedra (element %i, %s) '
-                     'are not available yet for ties, couplings, pre-tension '
-                     'sections and contact (possible: surface with TYPE=NODE '
-                     'as slave surface or for couplings)' %(name,e,etype),ls)
+                     'are not available yet for ties and contact (possible: '
+                     'surface with TYPE=NODE as slave surface)'
+                     %(name,e,etype),ls)
         if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
             bs.error('face %s of element type %s not supported'
                      %(face,etype),ls)
 
 
-def surface_facets(model,name,node_id,block,line):
+def surface_facets(model,name,node_id,block,line,tet=False):
     # element surface -->> list of facets (internal node numbers)
-    check_faces(model,name)
+    check_faces(model,name,tet)
     (faces,bs)=model.element_surfaces[name]
     facets=[]
     for (e,face,ls) in faces:
@@ -1483,22 +1494,24 @@ def read_contact(filename,model,node_id,ndm):
     return contacts
 
 
-def oriented_faces(model,name,node_id):
+def oriented_faces(model,name,node_id,tet=False):
     # element surface -->> faces (internal node numbers); 3d faces are
-    # ordered such that the normal (x3-x1)x(x4-x2) points out of the element
-    check_faces(model,name)
+    # ordered such that the normal (right-hand rule) points out of the element
+    check_faces(model,name,tet)
     (faces,bs)=model.element_surfaces[name]
     segments=[]
     for (e,face,ls) in faces:
         etype,cn=model.elements[e]
         loc=ELEMENT_FACES[etype][face]
         seg=[node_id[cn[i]] for i in loc]
-        if len(loc)==4:
+        if len(loc)>2:
             Xe=np.array([model.nodes[n][:3] for n in cn],dtype=float)
             Xf=Xe[list(loc)]
-            nf=np.cross(Xf[2]-Xf[0],Xf[3]-Xf[1])
+            nf=facet_area_vector(Xf)
             if np.dot(nf,Xf.mean(axis=0)-Xe.mean(axis=0))<0.0:
-                seg=[seg[0],seg[3],seg[2],seg[1]]
+                # reversed order, the first node remains
+                order={3:[0,2,1],4:[0,3,2,1],6:[0,2,1,5,4,3]}[len(loc)]
+                seg=[seg[ii] for ii in order]
         segments.append(seg)
     return segments
 

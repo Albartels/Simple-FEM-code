@@ -140,7 +140,8 @@ Own boundary value problems can be defined in the same way.
 - `C3D4` has constant strain and is much too stiff in bending and for a Poisson's ratio close to 0.5. `C3D10` is recommended (see `beam_tet10_3d.inp`).
 - `C3D10` with a body force: the corner nodes get -1/20 and the mid-side nodes 1/5 of the element load. This is correct.
 - `C3D4` and `C3D8` can be connected by common nodes. `C3D10` does not fit to linear elements (`C3D8`, `C3D4`): with common nodes there are gaps between the nodes, a warning is printed.
-- The element faces of tetrahedra are not available yet for ties, couplings, pre-tension sections and contact (error message). Node surfaces (`TYPE=NODE`) are possible as slave surface and for couplings. With `C3D10` the contact pressure is then not uniform, because every node has the same penalty.
+- Element faces: `S1`=n1-n2-n3, `S2`=n1-n4-n2, `S3`=n2-n4-n3, `S4`=n3-n4-n1 (as in Abaqus, `C3D10` with the mid-side nodes). They can be used for couplings and pre-tension sections. In a distributing coupling the weights of `C3D10` faces are those of a constant pressure: corner nodes 0, mid-side nodes 1/3 of the face area.
+- The faces are not available yet for ties and contact (error message). Node surfaces (`TYPE=NODE`) are possible as slave surface. With `C3D10` the contact pressure is then not uniform, because every node has the same penalty.
 - `tet_mesh()` in `src_FEM/main/structured_mesh.py` splits a structured mesh of hexahedra into tetrahedra.
 
 ### Combining element types

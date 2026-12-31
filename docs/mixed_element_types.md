@@ -6,7 +6,8 @@ In addition, the force law `*HERTZ` is available for `T3D2` (nonlinear spring, e
 B2 is done as well, and `shape_function` is now also used by the 3D contact and the ties.
 B1 and B3 are done: `gaussintegrationdata(ndm,nen,nqp)` selects the rule by the element shape. `C3D4` (step 4) and
 in addition `C3D10` are implemented and can be combined with `C3D8` (`C3D10` only with a warning: not conforming).
-Their faces are rejected with a clear message. Open are the steps 2, 4 (only `C3D6`), 5, 6.
+D1 and D2 (orientation, couplings) are done for faces with 3 and 6 nodes, as well as pre-tension sections. In ties and contact
+these faces are rejected with a clear message. Open are the steps 2, 4 (only `C3D6`), 5 (only D3, ties), 6.
 Sections 1 and 2 describe the state before the change.
 
 ## 1. Summary

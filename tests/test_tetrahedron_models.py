@@ -208,17 +208,13 @@ SURF = '*SURFACE, NAME=S, TYPE=ELEMENT\nT1, S1\n' \
 @pytest.mark.parametrize('nen', [4, 10])
 @pytest.mark.parametrize('text', [
     '*TIE, NAME=T\nN, S\n',
-    '*COUPLING, CONSTRAINT NAME=C, REF NODE=999, SURFACE=S\n*KINEMATIC\n',
     '*CONTACT PAIR, PENALTY=1e3\nN, S\n',
-    '*CONTACT PAIR, PENALTY=1e3, TYPE=SURFACE TO SURFACE\nS, S\n',
-    '*PRE-TENSION SECTION, NAME=B, SURFACE=S, NODE=999\n'])
+    '*CONTACT PAIR, PENALTY=1e3, TYPE=SURFACE TO SURFACE\nS, S\n'])
 def test_faces_not_available(tmp_path, nen, text):
     # clear message instead of wrong results
     X, tets = tet_mesh(*distorted_block(), nen)
     extra = '*NODE\n999, 0., 0., 5.\n*ELSET, ELSET=T1\n1\n'+SURF+text
     s = model(X, [('C3D%i' % nen, tets)], [(1, 1, 0.0)], extra=extra)
-    if 'PRE-TENSION' in text:
-        s = s.replace('*END STEP', '*BOLT LOAD, TIGHTENING TIME=1.\nB, 1.\n*END STEP')
     fn = tmp_path/'model.inp'
     fn.write_text(s)
     with pytest.raises(InputError, match='faces of tetrahedra .*C3D%i' % nen):
@@ -226,7 +222,7 @@ def test_faces_not_available(tmp_path, nen, text):
 
 
 def test_pretension_section_next_to_tetrahedra(tmp_path):
-    # the surface consists of C3D8 faces, but the section also cuts C3D4
+    # the surface consists of C3D8 faces, the faces of C3D4 are missing
     X, conn = distorted_block()
     left = np.arange(len(conn)) % 2 == 0
     _, tets = tet_mesh(X, conn[left])
@@ -240,7 +236,7 @@ def test_pretension_section_next_to_tetrahedra(tmp_path):
               extra=extra)
     fn = tmp_path/'model.inp'
     fn.write_text(s.replace('*END STEP', '*BOLT LOAD, TIGHTENING TIME=1.\nB, 1.\n*END STEP'))
-    with pytest.raises(InputError, match='C3D4.* at the section'):
+    with pytest.raises(InputError, match='4 element faces .* are missing'):
         read_inp(str(fn))
 
 

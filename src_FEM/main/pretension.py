@@ -50,6 +50,8 @@
 
 import numpy as np
 
+from src_FEM.main.help_functions import facet_area_vector
+
 # relative tolerance for time comparison and planarity
 TOL=1.0e-6
 
@@ -93,7 +95,7 @@ def split_section(model,section,faces_of_type):
         if ndm==2:
             nf=np.array([X[1,1]-X[0,1],X[0,0]-X[1,0],0.0])
         else:
-            nf=0.5*np.cross(X[2]-X[0],X[3]-X[1])
+            nf=facet_area_vector(X)
         if np.dot(nf,X.mean(axis=0)-coor(cn).mean(axis=0))<0.0:
             nf=-nf
         normal+=nf
@@ -134,11 +136,22 @@ def split_section(model,section,faces_of_type):
     section_faces={frozenset(f) for f in facets}
     if section_faces-interface:
         b.error('the pre-tension surface %s has to be inside of the body '
-                '(elements on both sides of every face)' %section['surface'])
+                '(elements with the same face on both sides of every face)'
+                %section['surface'])
     if interface-section_faces:
         b.error('the pre-tension surface %s has to cut the body completely '
                 '(%i element faces in the plane of the section are missing)'
                 %(section['surface'],len(interface-section_faces)))
+    # different faces on both sides (e.g. C3D8 and C3D4) are not found above:
+    # after the cut both sides must not have any other common nodes
+    def nodes_of(s):
+        return {n for e in side if side[e]==s
+                and len(model.elements[e][1])>2 for n in model.elements[e][1]}
+    common=(nodes_of('A') & nodes_of('B'))-sset
+    if common:
+        b.error('the pre-tension surface %s has to cut the body completely '
+                '(both sides are still connected, e.g. at node %i)'
+                %(section['surface'],min(common)))
 
     # side A gets new nodes; side B keeps the original nodes, so boundary
     # conditions defined at section nodes (e.g. symmetry) act on the
