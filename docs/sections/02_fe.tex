@@ -212,17 +212,17 @@ $(1,2)$, the triplets $(1,1,k)$ of the first and $(1,1,k)$ of the second
 element are stored separately and become $K_{11}=2k$ in \code{tocsr()}.
 
 The sparse storage changes the storage and the solution, \emph{not} the element
-loop. Times per Newton iteration for a 2D block (3200 CPE4 elements, 6642
-dofs):
+loop. Times for one assembly and one solution, 2D block (3200 CPE4 elements,
+6642 dofs):
 
 \begin{center}\small
 \begin{tabular}{lcc}
 \toprule
  & Element loop and contact & Solution\\
 \midrule
-dense matrix, tensor notation & 2.9\,s & 0.82\,s\\
-sparse matrix, tensor notation & 3.0\,s & 0.02\,s\\
-sparse matrix, Voigt notation & 0.42\,s & 0.02\,s\\
+dense matrix, tensor notation & 2.9\,s & 1.6\,s\\
+sparse matrix, tensor notation & 3.0\,s & 0.05\,s\\
+sparse matrix, Voigt notation & 0.42\,s & 0.05\,s\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -230,7 +230,9 @@ sparse matrix, Voigt notation & 0.42\,s & 0.02\,s\\
 With the sparse solver the element loop dominates the computing time, which is
 why the Voigt version of the element (Section~\ref{sec:voigt}) is worthwhile
 for larger models. (Times measured on one computer; only the ratios are
-meaningful.) A dense \code{numpy} matrix is still accepted by
+meaningful. They can be repeated with \code{python benchmarks/bench\_2d.py 40
+-{}-dense}, the element times of Section~\ref{sec:voigt} with \code{python
+benchmarks/bench\_2d.py -{}-element}.) A dense \code{numpy} matrix is still accepted by
 \code{add\_to\_matrix} and by the solver; the tests use it to compare both.
 
 \subsection{Residual, Newton-Raphson method and load increments}\label{sec:newton}

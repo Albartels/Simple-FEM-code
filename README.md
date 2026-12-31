@@ -280,3 +280,5 @@ With several steps the bolts can be tightened in one step and the operating load
 ### Tests
 `python -m pytest tests` (tie constraints, couplings, bolt pretension, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface and surface-to-surface contact with friction, automatic incrementation, several steps incl. press-then-slide).
 
+### Benchmark
+`python benchmarks/bench_2d.py [n1 n2 ...]` measures the time of assembly and solution for growing 2D models (`2n x n` elements) in tensor and in Voigt notation and compares the results. `--dense` adds the dense stiffness matrix, `--element` measures one single element (`CPE4`, `C3D8`), `--profile n` shows the most expensive functions.

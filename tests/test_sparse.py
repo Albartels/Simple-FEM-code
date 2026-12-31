@@ -71,3 +71,16 @@ def test_nearly_singular_matrix(capsys):
     K = sp.csr_matrix(np.array([[1., -1.], [-1., 1.+1e-14]]))
     check_and_solve(K, np.array([1., 0.]), [0, 1], str)
     assert 'nearly singular' in capsys.readouterr().out
+
+
+def test_benchmark_runs():
+    # benchmarks/bench_2d.py: dense/sparse and tensor/Voigt, same results
+    import subprocess
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+    r = subprocess.run([sys.executable,
+                        os.path.join(root, 'benchmarks', 'bench_2d.py'),
+                        '2', '--dense'], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    rows = [line.split() for line in r.stdout.splitlines()[1:]]
+    assert [z[3] for z in rows] == ['dense', 'tensor', 'voigt']
+    assert all(float(z[-1]) < 1e-10 for z in rows)
