@@ -63,12 +63,9 @@ import numpy as np
 
 from src_FEM.main.sparse_matrix import add_to_matrix
 
+from src_FEM.element.ansatz_function import shape_function, CORNERS
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
-
-# corner coordinates of the bilinear quadrilateral
-XI_A=np.array([-1.0,1.0,1.0,-1.0])
-ETA_A=np.array([-1.0,-1.0,1.0,1.0])
 
 # complex step
 H_CS=1.0e-30
@@ -79,23 +76,13 @@ def cnorm(v):
     return np.sqrt(np.sum(v*v,axis=-1))
 
 
-def shape_b(xi):
-    # shape functions N (B,4) and derivatives dN (B,2,4) at xi (B,2)
-    s=1.0+XI_A[None,:]*xi[:,0:1]
-    t=1.0+ETA_A[None,:]*xi[:,1:2]
-    N=0.25*s*t
-    dN=0.25*np.stack([XI_A[None,:]*t,ETA_A[None,:]*s],axis=1)
-    return N,dN
-
-
 def face_normal(X,corner=None):
     # unit normal of faces X (B,4,3) at the center or at a corner
     if corner is None:
         nn=np.cross(X[:,2]-X[:,0],X[:,3]-X[:,1])
     else:
-        xi=np.array([[XI_A[corner],ETA_A[corner]]])
-        _,dN=shape_b(xi)
-        a=np.einsum('ak,bkd->bad',dN[0],X)
+        _,dN=shape_function(2,4,CORNERS[2,4][corner])
+        a=np.einsum('ka,bkd->bad',dN,X)
         nn=np.cross(a[:,0],a[:,1])
     return nn/cnorm(nn)[:,None]
 
@@ -145,9 +132,9 @@ def project_along(x,n,X,maxiter=25,tol=1.0e-13):
     xi=np.zeros((B,2),dtype=x.dtype)
     t=np.zeros(B,dtype=x.dtype)
     for _ in range(maxiter):
-        N,dN=shape_b(xi)
+        N,dN=shape_function(2,4,xi)
         R=np.einsum('bk,bkd->bd',N,X)-x-t[:,None]*n
-        a=np.einsum('bak,bkd->bad',dN,X)
+        a=np.einsum('bka,bkd->bad',dN,X)
         J=np.stack([a[:,0],a[:,1],-n],axis=2)
         dz=np.linalg.solve(J,-R[:,:,None])[:,:,0]
         xi=xi+dz[:,0:2]
@@ -204,8 +191,8 @@ def mortar_pair(Xs,Xm):
     rep=lambda Y: np.repeat(Y,ng,axis=0)
     xf=x.reshape(B*ng,3)
     nf=rep(n)
-    Ns,_=shape_b(project_along(xf,nf,rep(Xs)))
-    Nm,_=shape_b(project_along(xf,nf,rep(Xm)))
+    Ns,_=shape_function(2,4,project_along(xf,nf,rep(Xs)))
+    Nm,_=shape_function(2,4,project_along(xf,nf,rep(Xm)))
     Ns=Ns.reshape(B,ng,4)
     Nm=Nm.reshape(B,ng,4)
     D=np.einsum('bg,bgj,bgk->bjk',dA,Ns,Ns)

@@ -44,7 +44,7 @@ def element_truss(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0):
 
     # Gauss points and shape functions of the 1d line element
     w1,q1=gaussintegrationdata(1,nqp)
-    shp,dshp=shape_function(1,nen,nqp,q1)
+    shp,dshp=shape_function(1,nen,q1)
 
     totdV=0.0
     hstress=np.zeros((3,3))
@@ -52,7 +52,7 @@ def element_truss(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0):
     for q in range(nqp):
 
         # tangent vector dX/dxi, jacobian and direction of the truss
-        dN=dshp[range(nqp*q,nqp*q+nen),0]
+        dN=dshp[q,:,0]
         dX=Xe.dot(dN)
         Jac=np.linalg.norm(dX)
         if Jac<=0.0:
@@ -75,7 +75,7 @@ def element_truss(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0):
         # element rhs and stiffness
         for aa in range(nen):
             ra=slice(aa*ndf,aa*ndf+ndm)
-            fvole[ra]+=shp[aa+nqp*q]*b_vec*dV
+            fvole[ra]+=shp[q,aa]*b_vec*dV
             finte[ra]+=-sig*G[aa]*t*dV
             for bb in range(nen):
                 rb=slice(bb*ndf,bb*ndf+ndm)

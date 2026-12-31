@@ -55,32 +55,12 @@ import numpy as np
 import scipy.sparse as sp
 import sys
 
+from src_FEM.element.ansatz_function import shape_function, D2N_QUAD
+
 
 # struct for the transformation data
 class tie_data():
     pass
-
-
-###############################################################################
-# shape functions of the master entities
-###############################################################################
-def shape_line(xi):
-    # 2-noded line element, xi in [-1,1]
-    return np.array([0.5*(1.0-xi), 0.5*(1.0+xi)])
-
-
-def shape_quad(xi, eta):
-    # 4-noded bilinear element, nodes ordered counter-clockwise:
-    # (-1,-1), (1,-1), (1,1), (-1,1)  -> identical to ansatz_function.py
-    N = 0.25*np.array([(1.0-xi)*(1.0-eta),
-                       (1.0+xi)*(1.0-eta),
-                       (1.0+xi)*(1.0+eta),
-                       (1.0-xi)*(1.0+eta)])
-    dN = 0.25*np.array([[-(1.0-eta), -(1.0-xi)],
-                        [ (1.0-eta), -(1.0+xi)],
-                        [ (1.0+eta),  (1.0+xi)],
-                        [-(1.0+eta),  (1.0-xi)]])
-    return N, dN
 
 
 ###############################################################################
@@ -92,7 +72,7 @@ def project_on_line(p, Xm):
     t = np.dot(p-Xm[0], d)/np.dot(d, d)
     t = min(max(t, 0.0), 1.0)          # clamp onto the segment
     xi = 2.0*t-1.0
-    N = shape_line(xi)
+    N, _ = shape_function(1, 2, [xi])
     xp = N.dot(Xm)
     return N, np.array([xi]), xp, np.linalg.norm(p-xp)
 
@@ -102,13 +82,13 @@ def project_on_quad(p, Xm, maxiter=25, tol=1.0e-12):
     # Newton iteration for minimizing 1/2 |x(xi,eta)-p|^2
     q = np.zeros(2)
     for it in range(maxiter):
-        N, dN = shape_quad(q[0], q[1])
+        N, dN = shape_function(2, 4, q)
         x = N.dot(Xm)
         a = dN.T.dot(Xm)                # tangent vectors a_1, a_2 [2 x 3]
         r = x-p
         g = a.dot(r)                    # gradient
         # second derivative x_{,xi eta} of the bilinear map
-        a12 = 0.25*(Xm[0]-Xm[1]+Xm[2]-Xm[3])
+        a12 = D2N_QUAD.dot(Xm)
         H = a.dot(a.T)
         H[0, 1] += np.dot(r, a12)
         H[1, 0] += np.dot(r, a12)
@@ -118,7 +98,7 @@ def project_on_quad(p, Xm, maxiter=25, tol=1.0e-12):
             break
     # clamp onto the face (projection outside of the face)
     q = np.clip(q, -1.0, 1.0)
-    N, dN = shape_quad(q[0], q[1])
+    N, dN = shape_function(2, 4, q)
     xp = N.dot(Xm)
     return N, q, xp, np.linalg.norm(p-xp)
 
@@ -225,7 +205,7 @@ def mortar_line(Xs, Xm, ndm, postol):
     M = np.zeros((2, 2))
     for g, w in zip(GP_LINE, GW_LINE):
         xi = 0.5*(lo+hi)+0.5*(hi-lo)*g
-        Ns = shape_line(xi)
+        Ns, _ = shape_function(1, 2, [xi])
         x = Ns.dot(Xs)
         Nm, qm, xp, dist = project_on_line(x, Xm)
         if dist > postol:

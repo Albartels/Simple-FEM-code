@@ -27,6 +27,12 @@ Node order in the parent element: counter-clockwise
 $(-1,-1),(1,-1),(1,1),(-1,1)$; for the hexahedron first the bottom
 ($\zeta=-1$), then the top face.
 
+\code{shape\_function(ndm,nen,xi)} is the only definition of the shape
+functions. It is used by the elements, the 3D contact and the ties, for one or
+several points (\code{shp[q,a]}, \code{dshp[q,a,i]}) and also for complex
+coordinates (complex step derivatives). Exception: the 2D node-to-segment
+contact uses the closed form with $\xi\in[0,1]$.
+
 \textbf{Jacobian and gradients:}
 \begin{equation}
   J_{ij}=\frac{\partial X_i}{\partial\xi_j}=\sum_A X_{iA}\frac{\partial N_A}{\partial\xi_j},\qquad

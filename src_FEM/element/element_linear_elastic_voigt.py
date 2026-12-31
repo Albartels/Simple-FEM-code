@@ -18,23 +18,9 @@ import numpy as np
 
 # self defined modules
 from src_FEM.element.ansatz_function import gaussintegrationdata, \
-    shape_function
+    shape_function, b_matrix
 from src_FEM.element.hook_material_voigt import hook_material_voigt
-from src_FEM.element.voigt import VOIGT, stress_to_tensor
-
-
-def b_matrix(G):
-    # strain-displacement matrix B [6 x ndm*nen], G=dN/dX [nen x ndm]
-    # (2d plane strain: the rows 33, 23 and 13 are zero)
-    (nen,ndm)=G.shape
-    B=np.zeros((6,ndm*nen))
-    for row,(i,j) in enumerate(VOIGT):
-        if i>=ndm or j>=ndm:
-            continue
-        B[row,i::ndm]=G[:,j]
-        if i!=j:
-            B[row,j::ndm]=G[:,i]
-    return B
+from src_FEM.element.voigt import stress_to_tensor
 
 
 def element_linear_elastic_voigt(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
@@ -56,12 +42,12 @@ def element_linear_elastic_voigt(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
 
     # gauss points and shape functions for complete element
     w1,q1=gaussintegrationdata(ndm,nqp)
-    shp,dshp=shape_function(ndm,nen,nqp,q1)
+    shp,dshp=shape_function(ndm,nen,q1)
 
     for q in range(nqp):
 
         # jacobian, volume and gradient of the shape functions
-        dN=dshp[nqp*q:nqp*q+nen]
+        dN=dshp[q]
         Jac=Xe.dot(dN)
         detJac=np.linalg.det(Jac)
         if detJac<=0.0:
@@ -75,7 +61,7 @@ def element_linear_elastic_voigt(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
         hstress+=sig*dV
 
         # element rhs and stiffness
-        fvole+=np.outer(shp[nqp*q:nqp*q+nen],b_vec).reshape(ndm*nen)*dV
+        fvole+=np.outer(shp[q],b_vec).reshape(ndm*nen)*dV
         finte-=B.T.dot(sig)*dV
         Ke+=B.T.dot(DD).dot(B)*dV
 
