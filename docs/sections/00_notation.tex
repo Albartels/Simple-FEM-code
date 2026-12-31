@@ -10,6 +10,8 @@ $\ve X$,\; $\ve x=\ve X+\ve u$ & reference / current coordinates & \code{X1}, \c
 $\ve u$ & displacement & \code{u[:,0]} current, \code{u[:,1]} converged\\
 $\te\varepsilon$, $\te\sigma$ & strain and stress tensor & \code{eps}, \code{sig}\\
 $\Cbb$ & fourth-order elasticity tensor & \code{EE}\\
+$\hat{\te\varepsilon}$, $\hat{\te\sigma}$, $\hat{\Cbb}$ & strain, stress and elasticity in Voigt notation ($6$, $6$, $6\times6$) & \code{B.dot(uv)}, \code{sig}, \code{DD}\\
+$\ve B$ & strain-displacement matrix (Voigt notation) & \code{B}\\
 $\lambda$, $\mu$ & Lamé constants & \code{lambda1}, \code{mu1}\\
 $N_A$, $\nabla N_A$ & shape function of node $A$ and its gradient & \code{shp}, \code{G}\\
 $\xi$ & local (isoparametric or convective) coordinate & \code{q}, \code{xi}\\

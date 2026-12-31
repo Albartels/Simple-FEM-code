@@ -24,6 +24,8 @@ time this document was written.
 | $\mathbf u$ | displacement | `u[:,0]` (current), `u[:,1]` (last converged increment) |
 | $\boldsymbol\varepsilon$, $\boldsymbol\sigma$ | strain and stress tensor | `eps`, `sig` |
 | $\mathbb C$ | fourth-order elasticity tensor | `EE` |
+| $\hat{\boldsymbol\varepsilon}$, $\hat{\boldsymbol\sigma}$, $\hat{\mathbb C}$ | strain, stress and elasticity in Voigt notation ($6$, $6$, $6\times6$) | `B.dot(uv)`, `sig`, `DD` |
+| $\mathbf B$ | strain-displacement matrix (Voigt notation) | `B` |
 | $\lambda,\ \mu$ | Lamé constants | `lambda1`, `mu1` |
 | $N_A$, $\nabla N_A$ | shape function of node $A$ and its gradient | `shp`, `G` |
 | $\xi$ | local (isoparametric or convective) coordinate | `q`, `xi` |
@@ -294,6 +296,7 @@ Geometry and displacements are interpolated with the same shape functions:
 | Element type | `ndm` | `nen` | Shape functions $N_A$ | `nqp` |
 |---|---|---|---|---|
 | T1D2 (truss) | 1 | 2 | $\tfrac12(1\pm\xi)$ | 1 |
+| T3D2 (truss or spring in 3D, see README) | 3 | 2 | $\tfrac12(1\pm\xi)$ | 1 |
 | CPE4 (plane strain) | 2 | 4 | $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ | 4 ($2\times2$) |
 | C3D8 (hexahedron) | 3 | 8 | $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ | 8 ($2\times2\times2$) |
 
@@ -371,6 +374,97 @@ volume in the state variables `statVar` (for the output):
 Local dof order: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, i.e. index
 `aa*ndm + i` for node `aa`, direction `i`.
 
+#### Implementation in tensor and in Voigt notation
+
+The element routine for CPE4 and C3D8 exists in two versions, which are
+selected per section:
+
+| `*SOLID SECTION` | Element routine | Material routine |
+|---|---|---|
+| `FORMULATION=TENSOR` (default) | `element_linear_elastic.py` | `hook_material.py` |
+| `FORMULATION=VOIGT` | `element_linear_elastic_voigt.py` | `hook_material_voigt.py` |
+
+**Tensor notation.** The code follows the index notation of the equations
+above: the material routine returns $\sigma_{ij}$ ($3\times3$) and
+$\mathbb C_{ijkl}$ ($3\times3\times3\times3$), and the block
+$\mathbf K_{e,AB}$ is computed for every pair of nodes with one `einsum`.
+This is the recommended way to develop a material model, because the
+derivation can be transferred to the code term by term, without shear factors
+and without an order of the components. The price is the number of Python
+calls: $n_{qp}\,n_{en}^2 = 8\cdot8^2 = 512$ blocks for one C3D8 element.
+
+**Voigt notation.** Stress and strain are symmetric and $\mathbb C$ has the
+minor symmetries $\mathbb C_{ijkl}=\mathbb C_{jikl}=\mathbb C_{ijlk}$, so 6
+components are sufficient. Order of the components: 11, 22, 33, 12, 23, 13.
+
+```math
+\hat{\boldsymbol\sigma} = \left[\sigma_{11},\sigma_{22},\sigma_{33},\sigma_{12},\sigma_{23},\sigma_{13}\right]^T,
+\qquad
+\hat{\boldsymbol\varepsilon} = \left[\varepsilon_{11},\varepsilon_{22},\varepsilon_{33},2\varepsilon_{12},2\varepsilon_{23},2\varepsilon_{13}\right]^T .
+```
+
+The factor 2 of the shear strains keeps the work product,
+$\boldsymbol\sigma:\boldsymbol\varepsilon=\hat{\boldsymbol\sigma}^T\hat{\boldsymbol\varepsilon}$.
+With it, the $6\times6$ matrix simply contains the tensor components,
+$\hat{\mathbb C}_{IJ}=\mathbb C_{ijkl}$ with $I=(ij)$, $J=(kl)$. For Hooke's law:
+
+```math
+\hat{\mathbb C} = \begin{bmatrix}
+\lambda+2\mu & \lambda & \lambda & & & \\
+\lambda & \lambda+2\mu & \lambda & & & \\
+\lambda & \lambda & \lambda+2\mu & & & \\
+& & & \mu & & \\
+& & & & \mu & \\
+& & & & & \mu
+\end{bmatrix},
+\qquad
+\mathbf B_A = \begin{bmatrix}
+N_{A,1} & 0 & 0\\
+0 & N_{A,2} & 0\\
+0 & 0 & N_{A,3}\\
+N_{A,2} & N_{A,1} & 0\\
+0 & N_{A,3} & N_{A,2}\\
+N_{A,3} & 0 & N_{A,1}
+\end{bmatrix}.
+```
+
+With $\mathbf B=[\mathbf B_1,\dots,\mathbf B_{n_{en}}]$
+($6\times n_{dm}n_{en}$) the loops over the nodes become matrix products, one
+per Gauss point:
+
+```math
+\hat{\boldsymbol\varepsilon} = \mathbf B\,\mathbf u_e,
+\qquad
+\mathbf f^{int}_e = -\int_{\Omega_e}\mathbf B^T\hat{\boldsymbol\sigma}\,\mathrm dV,
+\qquad
+\mathbf K_e = \int_{\Omega_e}\mathbf B^T\,\hat{\mathbb C}\,\mathbf B\,\mathrm dV .
+```
+
+In plane strain (CPE4) $\mathbf B_A$ has two columns and the rows 33, 23 and
+13 are zero; $\sigma_{33}$ still follows from $\hat{\mathbb C}$.
+
+**Both versions give the same $\mathbf K_e$.** Writing out a block of
+$\mathbf B^T\hat{\mathbb C}\mathbf B$ and using the minor symmetries gives
+
+```math
+\left(\mathbf B_A^T\,\hat{\mathbb C}\,\mathbf B_B\right)_{ij} = N_{A,k}\,\mathbb C_{ikjl}\,N_{B,l},
+```
+
+i.e. exactly the integrand of the tensor version. The forces, the stiffness
+and the state variables agree up to round-off (`tests/test_voigt.py`); only the
+computing time differs:
+
+| Time per element (one call) | Tensor | Voigt | Factor |
+|---|---|---|---|
+| CPE4 | 0.81 ms | 0.11 ms | 8 |
+| C3D8 | 4.7 ms | 0.31 ms | 15 |
+
+**Recommended workflow for a new material model:** develop and test it in
+tensor notation, then add the Voigt version and compare the two with the
+conversion functions of `voigt.py` (`strain_to_voigt`, `stress_to_voigt`,
+`stiffness_to_voigt`). The conversion of the stiffness assumes the minor
+symmetries.
+
 ### 2.4 Assembly
 
 Global dof (0-based) of node $A$ (1-based) in direction $i$:
@@ -388,14 +482,56 @@ the sum over all elements
 \mathbf K = \mathop{\mathsf A}_{e=1}^{n_{el}} \mathbf K_e ,
 ```
 
-in the code simply `fint[gdof] += finte` and `K[np.ix_(gdof,gdof)] += Ke`.
+in the code `fint[gdof] += finte` and `add_to_matrix(K,gdof,Ke)`.
 The contact elements are added to the same global quantities `fcont` and `K`
-after the element loop. The matrices are dense (`numpy`), which is sufficient
-for the small test examples.
+after the element loop.
 
 Rotational dofs of coupling reference nodes are appended at the **end** of the
 global vector (index $\ge n_{df}\,n_{np}$), since the continuum elements have
 no rotations.
+
+#### Sparse storage of the global stiffness matrix
+
+An entry $K_{IJ}$ is only non-zero if the dofs $I$ and $J$ belong to a common
+element, contact pair or constraint. The number of non-zero entries per row is
+therefore bounded (interior node of a regular C3D8 mesh: 27 neighbouring
+nodes, 81 entries) and does not depend on the size of the model. A dense
+matrix stores all $n^2$ entries, and its factorization needs
+$\mathcal O(n^3)$ operations. The code stores the non-zero entries only
+(`sparse_matrix.py`):
+
+1. **Collect.** `SparseAssembler` appends every element or contact matrix as
+   triplets $(I,J,K_{IJ})$ (coordinate format, COO). Nothing is summed up yet,
+   so an entry can occur several times.
+2. **Sum up.** After the element and contact loops, `tocsr()` converts the
+   triplets into compressed row storage (CSR: values, column indices, start of
+   every row). Entries with the same $(I,J)$ are added in this step, which is
+   the assembly operator $\mathsf A$.
+3. **Reduce and solve.** The free dofs are selected by index, or the
+   constraints are eliminated with the sparse matrix $\mathbf T_F$
+   (Section 2.9c). The result is solved with a sparse LU decomposition
+   (Section 2.5).
+
+Example: for two truss elements with the stiffness $k$ and the dofs $(0,1)$
+and $(1,2)$, the triplets $(1,1,k)$ of the first and $(1,1,k)$ of the second
+element are stored separately and become $K_{11}=2k$ in `tocsr()`.
+
+The sparse storage changes the storage and the solution, **not** the element
+loop. Times per Newton iteration for a 2D block (3200 CPE4 elements, 6642
+dofs):
+
+| | Element loop and contact | Solution |
+|---|---|---|
+| dense matrix, tensor notation | 2.9 s | 0.82 s |
+| sparse matrix, tensor notation | 3.0 s | 0.02 s |
+| sparse matrix, Voigt notation | 0.42 s | 0.02 s |
+
+With the sparse solver the element loop dominates the computing time, which
+is why the Voigt version of the element (Section 2.3) is worthwhile for larger
+models. (Times measured on one computer; only the ratios are meaningful.)
+
+A dense `numpy` matrix is still accepted by `add_to_matrix` and by the solver;
+the tests use it to compare both.
 
 ### 2.5 Residual, Newton-Raphson method and load increments
 
@@ -410,11 +546,18 @@ no rotations.
 
 (`fint` is already negative, `fsur` are the nodal loads `*CLOAD`.)
 
-**Load steps:** $t_n = n\,\Delta t$, $n=1,\dots,\min(\text{maxstep}, t_{end}/\Delta t)$.
-At the beginning of every increment:
+**Steps and increments:** The analysis consists of one or several steps
+(`*STEP`), which are divided into increments $t_n = t_{n-1}+\Delta t$. Without
+convergence the increment is repeated with $\Delta t/2$ (cutback), after fast
+convergence $\Delta t$ is increased again (rules: README, `*STATIC`). At the
+beginning of every increment:
 
-1. $\lambda_n=\lambda(t_n)$ from the load curve,
-2. $\mathbf f^{sur}=\lambda_n\hat{\mathbf F}$, $\mathbf u_D=\lambda_n\hat{\mathbf u}$ (Dirichlet values are set directly),
+1. $\lambda_n=\lambda(t_n)$ from the load curve of the step,
+2. $\mathbf f^{sur}$ and $\mathbf u_D$ (Dirichlet values are set directly). In
+   the first step or with an amplitude, $\mathbf f^{sur}=\lambda_n\hat{\mathbf F}$ and
+   $\mathbf u_D=\lambda_n\hat{\mathbf u}$. In a later step without amplitude the
+   values change from those at the beginning of the step to the new ones,
+   $(1-\lambda_n)(\cdot)_0+\lambda_n(\cdot)_1$,
 3. set the dependent dofs consistently: $\mathbf u_s=\mathbf C\mathbf u_m$.
 
 **Newton iteration** (until $\lVert\mathbf R_F\rVert_2\le$ `tol` or `maxiter`):
@@ -440,10 +583,12 @@ variables and friction anchor points are committed.
 \mathbf f^{reac}_D = -\mathbf R_D = -\left(\mathbf f^{int}+\mathbf f^{vol}+\mathbf f^{sur}+\mathbf f^{dyn}+\mathbf f^{cont}\right)_D .
 ```
 
-The system of equations is solved with `numpy.linalg.solve`; beforehand it is
-checked whether dofs without stiffness exist (e.g. unconnected nodes or
-rotations that are not coupled) and whether the system is singular (rigid
-body motion).
+The system of equations is solved with a sparse direct solver (SuperLU,
+`scipy.sparse.linalg.splu`), which also works for the non-symmetric matrices of
+friction. Beforehand it is checked whether dofs without stiffness exist (e.g.
+unconnected nodes or rotations that are not coupled). A singular system (rigid
+body motion) gives an error message, a very large estimated condition number a
+warning.
 
 ### 2.6 Penalty contact with a rigid body
 
@@ -699,14 +844,16 @@ rotation_dofs, tie_preprocessing,          constraints: coefficients C
 coupling_preprocessing
 input_data                                 elements, edof, Dirichlet/Neumann dofs
 tie_transformation                         T, T_F
-for n = 1..nsteps:                         load increments
-    lam_n = lam(t_n); f_sur = lam_n*F_hat; u_D = lam_n*u_hat; u_s = C u_m
+for every step, for every increment:       *STEP, *STATIC
+    lam_n = lam(t_n); f_sur, u_D; u_s = C u_m
     while ||R|| > tol:                     Newton
-        assembly           -> f_int, f_vol, K            (elements)
-        contact_rigid/nts  -> f_cont, K += K_cont        (+ friction)
+        assembly           -> f_int, f_vol, K triplets   (elements)
+        contact            -> f_cont, K triplets         (+ friction)
+        K = tocsr()                                      (sum up triplets)
         R = f_int + f_vol + f_sur + f_dyn + f_cont
         solve:  K_FF du_F = R_F  or  T_F^T K T_F du_F = T_F^T R
         friction: step length alpha
+    no convergence: u = u_n, repeat with dt/2            (cutback)
     u_n = u;  friction_commit;  statVar0 = statVar
     reactions, constraint forces, output (.vtu, .vtp, terminal)
 ```
@@ -724,16 +871,23 @@ for n = 1..nsteps:                         load increments
 | [`src_FEM/main/get_input.py`](../src_FEM/main/get_input.py) | setup of the element, material, solver and contact structures |
 | [`src_FEM/main/structs.py`](../src_FEM/main/structs.py) | empty container classes (`element`, `mat_param`, `solve_param`, `contact_param`) |
 | [`src_FEM/main/assembly.py`](../src_FEM/main/assembly.py) | element loop and assembly |
+| [`src_FEM/main/sparse_matrix.py`](../src_FEM/main/sparse_matrix.py) | sparse global stiffness matrix (triplets, CSR) |
 | [`src_FEM/main/solve.py`](../src_FEM/main/solve.py) | solution of the (reduced) linear system |
 | [`src_FEM/main/tie_constraint.py`](../src_FEM/main/tie_constraint.py) | tie (NTS, mortar) and elimination of all constraints |
 | [`src_FEM/main/coupling_constraint.py`](../src_FEM/main/coupling_constraint.py) | couplings RBE2/RBE3, rotational dofs |
+| [`src_FEM/main/pretension.py`](../src_FEM/main/pretension.py) | bolt pretension, see [`bolt_pretension.md`](bolt_pretension.md) |
 | [`src_FEM/main/help_functions.py`](../src_FEM/main/help_functions.py) | load curve $\lambda(t)$ |
 | [`src_FEM/element/ansatz_function.py`](../src_FEM/element/ansatz_function.py) | Gauss points and shape functions |
-| [`src_FEM/element/element_linear_elastic.py`](../src_FEM/element/element_linear_elastic.py) | continuum element 2D/3D |
+| [`src_FEM/element/element_linear_elastic.py`](../src_FEM/element/element_linear_elastic.py) | continuum element 2D/3D, tensor notation |
+| [`src_FEM/element/element_linear_elastic_voigt.py`](../src_FEM/element/element_linear_elastic_voigt.py) | continuum element 2D/3D, Voigt notation |
 | [`src_FEM/element/element_linear_elastic_1d.py`](../src_FEM/element/element_linear_elastic_1d.py) | truss element 1D |
-| [`src_FEM/element/hook_material.py`](../src_FEM/element/hook_material.py) | Hooke material |
+| [`src_FEM/element/element_truss.py`](../src_FEM/element/element_truss.py), [`element_spring.py`](../src_FEM/element/element_spring.py), [`element_spring_groove.py`](../src_FEM/element/element_spring_groove.py), [`hertz_material.py`](../src_FEM/element/hertz_material.py) | truss and springs in 3D (T3D2) |
+| [`src_FEM/element/hook_material.py`](../src_FEM/element/hook_material.py) | Hooke material, tensor notation |
+| [`src_FEM/element/hook_material_voigt.py`](../src_FEM/element/hook_material_voigt.py) | Hooke material, Voigt notation |
+| [`src_FEM/element/voigt.py`](../src_FEM/element/voigt.py) | conversion between tensor and Voigt notation |
 | [`src_FEM/contact/penalty_contact_rigid.py`](../src_FEM/contact/penalty_contact_rigid.py) | contact with rigid plane / circle |
 | [`src_FEM/contact/penalty_contact_nts.py`](../src_FEM/contact/penalty_contact_nts.py) | node-to-segment contact (2D) |
+| [`src_FEM/contact/penalty_contact_nts3d.py`](../src_FEM/contact/penalty_contact_nts3d.py), [`penalty_contact_mortar3d.py`](../src_FEM/contact/penalty_contact_mortar3d.py) | 3D contact, see [`contact_3d_surface_to_surface.md`](contact_3d_surface_to_surface.md) |
 | [`src_FEM/contact/friction.py`](../src_FEM/contact/friction.py) | Coulomb friction, stabilization, commit |
 | `src_FEM/main/output_vtk.py`, `create_unstructuredgrid_vtk.py`, `output_terminal.py`, `src_FEM/contact/output_rigid_vtk.py` | output (.vtu, .vtp, terminal) |
 | `examples/`, `tests/` | example input files, pytest tests |
@@ -742,27 +896,28 @@ for n = 1..nsteps:                         load increments
 
 | Step | Section | Position |
 |---|---|---|
-| Reading the input | – | [`FEM.py:85`](../FEM.py#L85) `read_inp` |
-| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:88`](../FEM.py#L88) |
-| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:92`](../FEM.py#L92) |
-| Coupling coefficients | 2.9b | [`FEM.py:95`](../FEM.py#L95) |
-| Element and dof structures | 2.4 | [`FEM.py:97`](../FEM.py#L97) `input_data` |
-| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:107`](../FEM.py#L107) |
-| Setting up the contact pairs | 1.4 | [`FEM.py:112-119`](../FEM.py#L112-L119) |
-| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:132`](../FEM.py#L132) |
-| Load step loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:137-139`](../FEM.py#L137-L139) |
-| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:145`](../FEM.py#L145), [`FEM.py:148`](../FEM.py#L148) |
-| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:151`](../FEM.py#L151) |
-| Newton loop | 2.5 | [`FEM.py:157`](../FEM.py#L157) |
-| Assembly of the elements | 2.3/2.4 | [`FEM.py:166`](../FEM.py#L166) |
-| Contact contributions per pair | 2.6/2.7 | [`FEM.py:173-184`](../FEM.py#L173-L184) |
-| Residual $\mathbf R$ | 2.5 | [`FEM.py:188-190`](../FEM.py#L188-L190) |
-| Solution and update | 2.5/2.9c | [`FEM.py:194`](../FEM.py#L194) |
-| Friction: step length $\alpha$ | 2.8c | [`FEM.py:199-204`](../FEM.py#L199-L204) |
-| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:225-229`](../FEM.py#L225-L229) |
-| Reaction forces | 2.5/2.9c | [`FEM.py:233-239`](../FEM.py#L233-L239) |
-| Constraint forces | 2.9c | [`FEM.py:242`](../FEM.py#L242) |
-| Output | – | [`FEM.py:259`](../FEM.py#L259) ff. |
+| Reading the input | – | [`FEM.py:102`](../FEM.py#L102) `read_inp` |
+| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:105`](../FEM.py#L105) |
+| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:109`](../FEM.py#L109) |
+| Coupling coefficients | 2.9b | [`FEM.py:112`](../FEM.py#L112) |
+| Element and dof structures | 2.4 | [`FEM.py:114`](../FEM.py#L114) `input_data` |
+| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:133`](../FEM.py#L133) |
+| Setting up the contact pairs | 1.4 | [`FEM.py:137-144`](../FEM.py#L137-L144) |
+| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:157`](../FEM.py#L157) |
+| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:266-289`](../FEM.py#L266-L289) |
+| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:295`](../FEM.py#L295), [`FEM.py:308`](../FEM.py#L308) |
+| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:311`](../FEM.py#L311) |
+| Newton loop | 2.5 | [`FEM.py:318`](../FEM.py#L318) |
+| Assembly of the elements | 2.3/2.4 | [`FEM.py:330`](../FEM.py#L330) |
+| Contact contributions per pair | 2.6/2.7 | [`FEM.py:338-353`](../FEM.py#L338-L353) |
+| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:354`](../FEM.py#L354) |
+| Residual $\mathbf R$ | 2.5 | [`FEM.py:358-360`](../FEM.py#L358-L360) |
+| Solution and update | 2.5/2.9c | [`FEM.py:365`](../FEM.py#L365) |
+| Friction: step length $\alpha$ | 2.8c | [`FEM.py:381-387`](../FEM.py#L381-L387) |
+| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:441-445`](../FEM.py#L441-L445) |
+| Reaction forces | 2.5/2.9c | [`FEM.py:449-456`](../FEM.py#L449-L456) |
+| Constraint forces | 2.9c | [`FEM.py:460`](../FEM.py#L460) |
+| Output | – | [`FEM.py:477`](../FEM.py#L477) ff. |
 
 ### 3.3 Equations → code
 
@@ -784,6 +939,11 @@ for n = 1..nsteps:                         load increments
 | $\mathbf f^{vol}_{e,A}$ | 2.3 | [`element_linear_elastic.py:95`](../src_FEM/element/element_linear_elastic.py#L95) |
 | $\mathbf f^{int}_{e,A}$ | 2.3 | [`element_linear_elastic.py:96-97`](../src_FEM/element/element_linear_elastic.py#L96-L97) |
 | $K_{e,AiBj}=\int N_{A,k}\mathbb C_{ikjl}N_{B,l}\mathrm dV$ (`Ke4`, `einsum`) | 2.3 | [`element_linear_elastic.py:22`](../src_FEM/element/element_linear_elastic.py#L22), [`:102-103`](../src_FEM/element/element_linear_elastic.py#L102-L103) |
+| Voigt: $\mathbf B$ | 2.3 | [`element_linear_elastic_voigt.py:26-37`](../src_FEM/element/element_linear_elastic_voigt.py#L26-L37) |
+| Voigt: $\boldsymbol\varepsilon=\mathbf B\,\mathbf u_e$, material call | 2.3 | [`element_linear_elastic_voigt.py:74`](../src_FEM/element/element_linear_elastic_voigt.py#L74) |
+| Voigt: $\mathbf f^{vol}_e$, $\mathbf f^{int}_e$, $\mathbf K_e=\int\mathbf B^T\hat{\mathbb C}\mathbf B\,\mathrm dV$ | 2.3 | [`element_linear_elastic_voigt.py:78-80`](../src_FEM/element/element_linear_elastic_voigt.py#L78-L80) |
+| Voigt: $\hat{\mathbb C}$, $\hat{\boldsymbol\sigma}=\hat{\mathbb C}\hat{\boldsymbol\varepsilon}$ | 2.3 | [`hook_material_voigt.py:23-25`](../src_FEM/element/hook_material_voigt.py#L23-L25) |
+| Conversion tensor $\leftrightarrow$ Voigt | 2.3 | [`voigt.py:30-50`](../src_FEM/element/voigt.py#L30-L50) |
 | Truss: $\mathrm dV = A\,\mathrm dX$ | 2.3 | [`element_linear_elastic_1d.py:59`](../src_FEM/element/element_linear_elastic_1d.py#L59) |
 | Truss: $\varepsilon$, $\sigma=E\varepsilon$ | 1.3 | [`element_linear_elastic_1d.py:72-77`](../src_FEM/element/element_linear_elastic_1d.py#L72-L77) |
 | Truss: $\mathbf f^{int}_e$, $\mathbf K_e$ | 2.3 | [`element_linear_elastic_1d.py:94`](../src_FEM/element/element_linear_elastic_1d.py#L94), [`:99-100`](../src_FEM/element/element_linear_elastic_1d.py#L99-L100) |
@@ -792,61 +952,64 @@ for n = 1..nsteps:                         load increments
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:127-131`](../src_FEM/main/read_inp.py#L127-L131) |
-| Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:52-55`](../src_FEM/main/get_input.py#L52-L55) |
-| Free / Dirichlet dofs | 2.5 | [`get_input.py:73-92`](../src_FEM/main/get_input.py#L73-L92) |
-| Element loop, choice of the element routine | 2.4 | [`assembly.py:26-53`](../src_FEM/main/assembly.py#L26-L53) |
-| Assembly operator $\mathsf A$ | 2.4 | [`assembly.py:57-62`](../src_FEM/main/assembly.py#L57-L62) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:203-208`](../src_FEM/main/read_inp.py#L203-L208) |
+| Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:65-68`](../src_FEM/main/get_input.py#L65-L68) |
+| Free / Dirichlet dofs | 2.5 | [`get_input.py:86-105`](../src_FEM/main/get_input.py#L86-L105) |
+| Element loop, choice of the element routine | 2.4 | [`assembly.py:32-95`](../src_FEM/main/assembly.py#L32-L95) |
+| Assembly operator $\mathsf A$ | 2.4 | [`assembly.py:99-104`](../src_FEM/main/assembly.py#L99-L104) |
+| Triplets $(I,J,K_{IJ})$ of the element and contact matrices | 2.4 | [`sparse_matrix.py:37-42`](../src_FEM/main/sparse_matrix.py#L37-L42) |
+| Summation of the triplets, CSR matrix | 2.4 | [`sparse_matrix.py:52-59`](../src_FEM/main/sparse_matrix.py#L52-L59) |
+| Sparse LU decomposition | 2.5 | [`solve.py:51`](../src_FEM/main/solve.py#L51) |
 | Load curve $\lambda(t)$ | 1.2 | [`help_functions.py:13`](../src_FEM/main/help_functions.py#L13) |
-| $\mathbf K_{FF}\Delta\mathbf u_F=\mathbf R_F$, update | 2.5 | [`solve.py:43-69`](../src_FEM/main/solve.py#L43-L69) |
-| Check for missing stiffness / singularity | 2.5 | [`solve.py:19`](../src_FEM/main/solve.py#L19) |
-| $\mathbf T_F^T\mathbf K\mathbf T_F\,\Delta\mathbf u_F=\mathbf T_F^T\mathbf R$ | 2.9c | [`solve.py:72-93`](../src_FEM/main/solve.py#L72-L93) |
+| $\mathbf K_{FF}\Delta\mathbf u_F=\mathbf R_F$, update | 2.5 | [`solve.py:72-102`](../src_FEM/main/solve.py#L72-L102) |
+| Check for missing stiffness / singularity | 2.5 | [`solve.py:29`](../src_FEM/main/solve.py#L29) |
+| $\mathbf T_F^T\mathbf K\mathbf T_F\,\Delta\mathbf u_F=\mathbf T_F^T\mathbf R$ | 2.9c | [`solve.py:105-127`](../src_FEM/main/solve.py#L105-L127) |
 
 #### Contact and friction
 
 | Equation | Section | Position |
 |---|---|---|
-| Contact parameters, checks, friction history | 1.4 | [`get_input.py:134`](../src_FEM/main/get_input.py#L134) `input_contact` |
-| Rigid plane: $g_N$, $\mathbf n$ | 1.4.1 | [`penalty_contact_rigid.py:52-55`](../src_FEM/contact/penalty_contact_rigid.py#L52-L55) |
-| Rigid circle: $g_N$, $\mathbf n$, $\partial\mathbf n/\partial\mathbf x$, half circle | 1.4.1/2.6 | [`penalty_contact_rigid.py:57-70`](../src_FEM/contact/penalty_contact_rigid.py#L57-L70) |
-| $\mathbf f_A=-\epsilon_N g_N\mathbf n$ | 2.6 | [`penalty_contact_rigid.py:105`](../src_FEM/contact/penalty_contact_rigid.py#L105) |
-| $\mathbf K_{AA}$ | 2.6 | [`penalty_contact_rigid.py:107-110`](../src_FEM/contact/penalty_contact_rigid.py#L107-L110) |
-| Rigid friction: anchor point, call, history | 2.8b | [`penalty_contact_rigid.py:112-130`](../src_FEM/contact/penalty_contact_rigid.py#L112-L130) |
-| NTS kinematics $l,\mathbf a,\mathbf n,\xi,g_N$ | 2.7 | [`penalty_contact_nts.py:46`](../src_FEM/contact/penalty_contact_nts.py#L46) |
-| Vectors $\mathbf N,\mathbf T,\mathbf N_0$ | 2.7 | [`penalty_contact_nts.py:61-63`](../src_FEM/contact/penalty_contact_nts.py#L61-L63) |
-| $\mathbf f^c$, $\mathbf K^c$ | 2.7 | [`penalty_contact_nts.py:65-67`](../src_FEM/contact/penalty_contact_nts.py#L65-L67) |
-| Contact search (brute force, smallest $\lvert g_N\rvert$) | 2.7 | [`penalty_contact_nts.py:100-108`](../src_FEM/contact/penalty_contact_nts.py#L100-L108) |
-| Adding to $\mathbf f^{cont}$, $\mathbf K$ | 2.7 | [`penalty_contact_nts.py:115-121`](../src_FEM/contact/penalty_contact_nts.py#L115-L121) |
-| NTS friction: call, history | 2.8a | [`penalty_contact_nts.py:123-136`](../src_FEM/contact/penalty_contact_nts.py#L123-L136) |
-| Anchor point $\xi_0$ (new contact, segment change) | 2.8a | [`penalty_contact_nts.py:145`](../src_FEM/contact/penalty_contact_nts.py#L145) |
-| Control parameters `ALPHA_MIN`, `TANGENT` | 2.8c | [`friction.py:68-74`](../src_FEM/contact/friction.py#L68-L74) |
-| NTS: $p$, $g_T$, $\mathbf T_0$, $\partial\mathbf T_0/\partial\mathbf u_c$ | 2.8a | [`friction.py:87-99`](../src_FEM/contact/friction.py#L87-L99) |
-| NTS: return mapping and tangents | 2.8a | [`friction.py:101-115`](../src_FEM/contact/friction.py#L101-L115) |
-| NTS: new anchor point, step length data | 2.8a/c | [`friction.py:117-125`](../src_FEM/contact/friction.py#L117-L125) |
-| Rigid: $\mathbf P$, $\mathbf g_T$, $\mathbf G$ | 2.8b | [`friction.py:135-142`](../src_FEM/contact/friction.py#L135-L142) |
-| Rigid: return mapping and tangents | 2.8b | [`friction.py:144-160`](../src_FEM/contact/friction.py#L144-L160) |
-| Commit of the anchor points | 1.4.2 | [`friction.py:170`](../src_FEM/contact/friction.py#L170) `friction_commit` |
-| Step length $\alpha$ | 2.8c | [`friction.py:180-187`](../src_FEM/contact/friction.py#L180-L187) |
+| Contact parameters, checks, friction history | 1.4 | [`get_input.py:153`](../src_FEM/main/get_input.py#L153) `input_contact` |
+| Rigid plane: $g_N$, $\mathbf n$ | 1.4.1 | [`penalty_contact_rigid.py:54-57`](../src_FEM/contact/penalty_contact_rigid.py#L54-L57) |
+| Rigid circle: $g_N$, $\mathbf n$, $\partial\mathbf n/\partial\mathbf x$, half circle | 1.4.1/2.6 | [`penalty_contact_rigid.py:59-72`](../src_FEM/contact/penalty_contact_rigid.py#L59-L72) |
+| $\mathbf f_A=-\epsilon_N g_N\mathbf n$ | 2.6 | [`penalty_contact_rigid.py:107`](../src_FEM/contact/penalty_contact_rigid.py#L107) |
+| $\mathbf K_{AA}$ | 2.6 | [`penalty_contact_rigid.py:109-112`](../src_FEM/contact/penalty_contact_rigid.py#L109-L112) |
+| Rigid friction: anchor point, call, history | 2.8b | [`penalty_contact_rigid.py:114-132`](../src_FEM/contact/penalty_contact_rigid.py#L114-L132) |
+| NTS kinematics $l,\mathbf a,\mathbf n,\xi,g_N$ | 2.7 | [`penalty_contact_nts.py:49`](../src_FEM/contact/penalty_contact_nts.py#L49) |
+| Vectors $\mathbf N,\mathbf T,\mathbf N_0$ | 2.7 | [`penalty_contact_nts.py:64-66`](../src_FEM/contact/penalty_contact_nts.py#L64-L66) |
+| $\mathbf f^c$, $\mathbf K^c$ | 2.7 | [`penalty_contact_nts.py:68-70`](../src_FEM/contact/penalty_contact_nts.py#L68-L70) |
+| Contact search (brute force, smallest $\lvert g_N\rvert$) | 2.7 | [`penalty_contact_nts.py:106-114`](../src_FEM/contact/penalty_contact_nts.py#L106-L114) |
+| Adding to $\mathbf f^{cont}$, $\mathbf K$ | 2.7 | [`penalty_contact_nts.py:121-127`](../src_FEM/contact/penalty_contact_nts.py#L121-L127) |
+| NTS friction: call, history | 2.8a | [`penalty_contact_nts.py:129-142`](../src_FEM/contact/penalty_contact_nts.py#L129-L142) |
+| Anchor point $\xi_0$ (new contact, segment change) | 2.8a | [`penalty_contact_nts.py:151`](../src_FEM/contact/penalty_contact_nts.py#L151) |
+| Control parameters `ALPHA_MIN`, `TANGENT` | 2.8c | [`friction.py:73-79`](../src_FEM/contact/friction.py#L73-L79) |
+| NTS: $p$, $g_T$, $\mathbf T_0$, $\partial\mathbf T_0/\partial\mathbf u_c$ | 2.8a | [`friction.py:92-104`](../src_FEM/contact/friction.py#L92-L104) |
+| NTS: return mapping and tangents | 2.8a | [`friction.py:106-120`](../src_FEM/contact/friction.py#L106-L120) |
+| NTS: new anchor point, step length data | 2.8a/c | [`friction.py:122-130`](../src_FEM/contact/friction.py#L122-L130) |
+| Rigid: $\mathbf P$, $\mathbf g_T$, $\mathbf G$ | 2.8b | [`friction.py:140-147`](../src_FEM/contact/friction.py#L140-L147) |
+| Rigid: return mapping and tangents | 2.8b | [`friction.py:149-165`](../src_FEM/contact/friction.py#L149-L165) |
+| Commit of the anchor points | 1.4.2 | [`friction.py:175`](../src_FEM/contact/friction.py#L175) `friction_commit` |
+| Step length $\alpha$ | 2.8c | [`friction.py:190-197`](../src_FEM/contact/friction.py#L190-L197) |
 
 #### Constraints
 
 | Equation | Section | Position |
 |---|---|---|
-| Shape functions line / quadrilateral of the master facets | 2.9a | [`tie_constraint.py:66`](../src_FEM/main/tie_constraint.py#L66), [`:71`](../src_FEM/main/tie_constraint.py#L71) |
-| Projection onto line / quadrilateral (Newton) | 2.9a | [`tie_constraint.py:88`](../src_FEM/main/tie_constraint.py#L88), [`:99`](../src_FEM/main/tie_constraint.py#L99) |
-| Mortar integration rules | 2.2 | [`tie_constraint.py:129-140`](../src_FEM/main/tie_constraint.py#L129-L140) |
-| Clipping (Sutherland–Hodgman) | 2.9a | [`tie_constraint.py:149`](../src_FEM/main/tie_constraint.py#L149) |
-| node-to-surface: $\mathbf u_s=\sum N_a\mathbf u_a$ | 2.9a | [`tie_constraint.py:182`](../src_FEM/main/tie_constraint.py#L182) |
-| Mortar line: $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:212`](../src_FEM/main/tie_constraint.py#L212) |
-| Mortar surface: overlap, triangulation, $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:238`](../src_FEM/main/tie_constraint.py#L238) |
-| Assembly of $\mathbf D,\mathbf M$, $\mathbf C=\mathbf D^{-1}\mathbf M$ | 2.9a | [`tie_constraint.py:282-334`](../src_FEM/main/tie_constraint.py#L282-L334) (solution l. 327) |
-| Tie preprocessing (tolerance, slave selection) | 2.9a | [`tie_constraint.py:340`](../src_FEM/main/tie_constraint.py#L340) |
-| Matrix $\mathbf A$, rules for Dirichlet conflicts | 2.9c | [`tie_constraint.py:458-504`](../src_FEM/main/tie_constraint.py#L458-L504) |
-| Resolving chains $\mathbf T\leftarrow\mathbf A\mathbf T$ | 2.9c | [`tie_constraint.py:510-517`](../src_FEM/main/tie_constraint.py#L510-L517) |
-| $\mathbf T$, $\mathbf T_F$, $\mathbf T_s$ | 2.9c | [`tie_constraint.py:523-535`](../src_FEM/main/tie_constraint.py#L523-L535) |
-| Reaction forces $-(\mathbf T^T\mathbf R)_D$ | 2.9c | [`tie_constraint.py:543`](../src_FEM/main/tie_constraint.py#L543) |
-| $\mathbf u_s=\mathbf T_s\mathbf u_I$ | 2.9c | [`tie_constraint.py:553`](../src_FEM/main/tie_constraint.py#L553) |
-| Constraint forces | 2.9c | [`tie_constraint.py:563`](../src_FEM/main/tie_constraint.py#L563) |
+| Shape functions line / quadrilateral of the master facets | 2.9a | [`tie_constraint.py:67`](../src_FEM/main/tie_constraint.py#L67), [`:72`](../src_FEM/main/tie_constraint.py#L72) |
+| Projection onto line / quadrilateral (Newton) | 2.9a | [`tie_constraint.py:89`](../src_FEM/main/tie_constraint.py#L89), [`:100`](../src_FEM/main/tie_constraint.py#L100) |
+| Mortar integration rules | 2.2 | [`tie_constraint.py:130-141`](../src_FEM/main/tie_constraint.py#L130-L141) |
+| Clipping (Sutherland–Hodgman) | 2.9a | [`tie_constraint.py:150`](../src_FEM/main/tie_constraint.py#L150) |
+| node-to-surface: $\mathbf u_s=\sum N_a\mathbf u_a$ | 2.9a | [`tie_constraint.py:183`](../src_FEM/main/tie_constraint.py#L183) |
+| Mortar line: $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:213`](../src_FEM/main/tie_constraint.py#L213) |
+| Mortar surface: overlap, triangulation, $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:239`](../src_FEM/main/tie_constraint.py#L239) |
+| Assembly of $\mathbf D,\mathbf M$, $\mathbf C=\mathbf D^{-1}\mathbf M$ | 2.9a | [`tie_constraint.py:283-335`](../src_FEM/main/tie_constraint.py#L283-L335) (solution l. 328) |
+| Tie preprocessing (tolerance, slave selection) | 2.9a | [`tie_constraint.py:341`](../src_FEM/main/tie_constraint.py#L341) |
+| Matrix $\mathbf A$, rules for Dirichlet conflicts | 2.9c | [`tie_constraint.py:460-507`](../src_FEM/main/tie_constraint.py#L460-L507) |
+| Resolving chains $\mathbf T\leftarrow\mathbf A\mathbf T$ | 2.9c | [`tie_constraint.py:521-529`](../src_FEM/main/tie_constraint.py#L521-L529) |
+| $\mathbf T$, $\mathbf T_F$, $\mathbf T_s$ | 2.9c | [`tie_constraint.py:536-550`](../src_FEM/main/tie_constraint.py#L536-L550) |
+| Reaction forces $-(\mathbf T^T\mathbf R)_D$ | 2.9c | [`tie_constraint.py:558`](../src_FEM/main/tie_constraint.py#L558) |
+| $\mathbf u_s=\mathbf T_s\mathbf u_I$ | 2.9c | [`tie_constraint.py:568`](../src_FEM/main/tie_constraint.py#L568) |
+| Constraint forces | 2.9c | [`tie_constraint.py:578`](../src_FEM/main/tie_constraint.py#L578) |
 | Cross product matrix $[\mathbf r]_\times$ | 2.9b | [`coupling_constraint.py:78`](../src_FEM/main/coupling_constraint.py#L78) |
 | Rotational dofs of the reference nodes | 2.4 | [`coupling_constraint.py:88`](../src_FEM/main/coupling_constraint.py#L88) |
 | Tributary areas $A_i$, weight function $f$ | 2.9b | [`coupling_constraint.py:127`](../src_FEM/main/coupling_constraint.py#L127), [`:145`](../src_FEM/main/coupling_constraint.py#L145) |
@@ -857,18 +1020,21 @@ for n = 1..nsteps:                         load increments
 ### 3.4 Main data structures
 
 * `elements[e]` (`get_input.py`): `mat` (material: `Element_type`,
-  `Parameter=[E, nu]` or `[E, A]`), `cn` (nodes), `edof` (`[ndf][nen]` global
+  `Parameter`, e.g. `[E, nu]` or `[E, A]`), `nen`, `nqp`, `nst` (can differ
+  between the elements), `cn` (nodes), `edof` (`[ndf][nen]` global
   dofs), `Xe` (`[ndm][nen]` coordinates), `statVar`, `statVar0` (current /
   converged state variables; 2D/3D: 9 stress components + volume).
+* `K` (`FEM.py`): `SparseAssembler` during the assembly, afterwards a
+  `scipy.sparse` CSR matrix `[nall, nall]`.
 * `u` (`FEM.py`): `[nall, 2]`, column 0 current iteration, column 1 last
   converged increment (used e.g. for the friction anchor points of new
   contacts).
-* `contact` (`get_input.py:134`): `penalty`, `slave_nodes`, `type` (`plane`,
-  `circle`, `nts`), geometry (`X_R`, `normal`, `radius`, `half`, `u_R`,
+* `contact` (`get_input.py:153`): `penalty`, `slave_nodes`, `type` (`plane`,
+  `circle`, `nts`, `mortar`), geometry (`X_R`, `normal`, `radius`, `half`, `u_R`,
   `master_segments`), friction (`mu`, `eps_T`, `hist`, `hist_trial`,
   `slipdir`, `lambda_n`) and output (`gap`, `nactive`, `state`, `tforce`,
   `fcont`).
-* `tie` (`tie_constraint.py:523`): `T`, `TF`, `Ts`, `slaveDofs`, `indepDofs`,
+* `tie` (`tie_constraint.py:536`): `T`, `TF`, `Ts`, `slaveDofs`, `indepDofs`,
   `freeIndepDofs`, `tieDofs`.
 
 ### 3.5 Adding a new element / material
@@ -878,21 +1044,33 @@ for n = 1..nsteps:                         load increments
    it returns `(fvole, fdyne, finte, Ke)` with the sign convention
    `finte = -∫ Bᵀσ dV` and `Ke = -∂finte/∂u`.
 2. Add a branch for the new `Element_type` in
-   [`assembly.py:37-53`](../src_FEM/main/assembly.py#L37-L53).
+   [`assembly.py:49-95`](../src_FEM/main/assembly.py#L49-L95).
 3. Register the element type or material parameters in
-   [`read_inp.py:127`](../src_FEM/main/read_inp.py#L127).
+   [`read_inp.py:203`](../src_FEM/main/read_inp.py#L203).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
-   [`FEM.py:228-229`](../FEM.py#L228-L229).
+   [`FEM.py:444-445`](../FEM.py#L444-L445).
+
+For a new material law of CPE4 and C3D8 without history variables, the element
+routine can be reused: write a material routine with the interface of
+`hook_material(tdm,mat_parameter,eps)`, which returns `(sig, EE)`, and call it in
+the element routine instead of `hook_material`. Start in tensor notation; a Voigt version (interface of
+`hook_material_voigt(mat_parameter,eps)`, returns `(sig, DD)`) can be added
+after testing, see the workflow in Section 2.3.
 
 ### 3.6 Notes and limitations
 
-* Small strain theory, Hooke material only, one element type and one step per
-  model; statics (`fdyn = 0`).
+* Small strain theory, Hooke material (springs: Hertz force law), statics
+  (`fdyn = 0`). Element types of the same dimension can be combined.
+* Not described here: 3D contact between deformable bodies
+  ([`contact_3d_surface_to_surface.md`](contact_3d_surface_to_surface.md)), bolt
+  pretension ([`bolt_pretension.md`](bolt_pretension.md)), 3D trusses and springs
+  (README).
 * Contact: penalty method (penetration $\sim p_N/\epsilon_N$), node-to-segment
-  only in 2D with linear segments, brute force search, no self contact;
+  in 2D with linear segments, brute force search, no self contact;
   two-sided contact may lock (warning).
-* Dense matrices: memory and computing time grow with $n^2$ and $n^3$.
+* The element loop runs in Python and dominates the computing time of most
+  models; `FORMULATION=VOIGT` reduces it (Section 2.3).
 * The body force `*DLOAD` is not scaled with the load curve.
 * In `shape_function` and the element routines, the shape function index is
   computed as `aa + nqp*q`. This is correct as long as `nqp == nen` or

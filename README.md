@@ -73,7 +73,7 @@ Supported keywords:
 | `*ELASTIC` | E [, nu] |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
 | `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
-| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements, not for `*HERTZ`) |
+| `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, only `CPE4` and `C3D8`): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
 | `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |

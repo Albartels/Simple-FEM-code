@@ -16,6 +16,7 @@ Geometry and displacements are interpolated with the same shape functions:
 Element type & \code{ndm} & \code{nen} & Shape functions $N_A$ & \code{nqp}\\
 \midrule
 T1D2 (truss) & 1 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
+T3D2 (truss or spring in 3D, see README) & 3 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
 CPE4 (plane strain) & 2 & 4 & $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ & $4=2\times2$\\
 C3D8 (hexahedron) & 3 & 8 & $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ & $8=2\times2\times2$\\
 \bottomrule
@@ -79,6 +80,90 @@ volume in \code{statVar} (for the output):
 Local dof order: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, i.e.\ index
 \code{aa*ndm+i} for node \code{aa}, direction \code{i}.
 
+\subsubsection{Implementation in tensor and in Voigt notation}\label{sec:voigt}
+
+The element routine for CPE4 and C3D8 exists in two versions, which are
+selected per section with the parameter \code{FORMULATION} of
+\code{*SOLID SECTION}:
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+\code{FORMULATION} & Element routine & Material routine\\
+\midrule
+\code{TENSOR} (default) & \pos{element_linear_elastic.py} & \pos{hook_material.py}\\
+\code{VOIGT} & \pos{element_linear_elastic_voigt.py} & \pos{hook_material_voigt.py}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Tensor notation.} The code follows the index notation of the equations
+above: the material routine returns $\sigma_{ij}$ ($3\times3$) and
+$\Cbb_{ijkl}$ ($3\times3\times3\times3$), and the block $\ve K_{e,AB}$ is
+computed for every pair of nodes with one \code{einsum}. This is the
+recommended way to develop a material model, because the derivation can be
+transferred to the code term by term, without shear factors and without an
+order of the components. The price is the number of Python calls:
+$n_{qp}\,n_{en}^2=8\cdot8^2=512$ blocks for one C3D8 element.
+
+\textbf{Voigt notation.} Stress and strain are symmetric and $\Cbb$ has the
+minor symmetries $\Cbb_{ijkl}=\Cbb_{jikl}=\Cbb_{ijlk}$, so 6 components are
+sufficient. Order of the components: 11, 22, 33, 12, 23, 13.
+\begin{equation}
+  \hat{\te\sigma}=[\sigma_{11},\sigma_{22},\sigma_{33},\sigma_{12},\sigma_{23},\sigma_{13}]^T,\qquad
+  \hat{\te\varepsilon}=[\varepsilon_{11},\varepsilon_{22},\varepsilon_{33},
+  2\varepsilon_{12},2\varepsilon_{23},2\varepsilon_{13}]^T.
+\end{equation}
+The factor 2 of the shear strains keeps the work product,
+$\te\sigma:\te\varepsilon=\hat{\te\sigma}^T\hat{\te\varepsilon}$. With it, the
+$6\times6$ matrix simply contains the tensor components,
+$\hat{\Cbb}_{IJ}=\Cbb_{ijkl}$ with $I=(ij)$, $J=(kl)$. For Hooke's law:
+\begin{equation}
+  \hat{\Cbb}=\begin{bmatrix}
+  \lambda+2\mu&\lambda&\lambda&&&\\
+  \lambda&\lambda+2\mu&\lambda&&&\\
+  \lambda&\lambda&\lambda+2\mu&&&\\
+  &&&\mu&&\\&&&&\mu&\\&&&&&\mu\end{bmatrix},\qquad
+  \ve B_A=\begin{bmatrix}
+  N_{A,1}&0&0\\0&N_{A,2}&0\\0&0&N_{A,3}\\
+  N_{A,2}&N_{A,1}&0\\0&N_{A,3}&N_{A,2}\\N_{A,3}&0&N_{A,1}\end{bmatrix}.
+\end{equation}
+With $\ve B=[\ve B_1,\dots,\ve B_{n_{en}}]$ ($6\times n_{dm}n_{en}$) the loops
+over the nodes become matrix products, one per Gauss point:
+\begin{equation}
+  \hat{\te\varepsilon}=\ve B\,\ve u_e,\qquad
+  \ve f^{int}_e=-\int_{\Omega_e}\ve B^T\hat{\te\sigma}\dd V,\qquad
+  \ve K_e=\int_{\Omega_e}\ve B^T\,\hat{\Cbb}\,\ve B\dd V.
+\end{equation}
+In plane strain (CPE4) $\ve B_A$ has two columns and the rows 33, 23 and 13 are
+zero; $\sigma_{33}$ still follows from $\hat{\Cbb}$.
+
+\textbf{Both versions give the same $\ve K_e$.} Writing out a block of
+$\ve B^T\hat{\Cbb}\ve B$ and using the minor symmetries gives
+\begin{equation}
+  \big(\ve B_A^T\,\hat{\Cbb}\,\ve B_B\big)_{ij}=N_{A,k}\,\Cbb_{ikjl}\,N_{B,l},
+\end{equation}
+i.e.\ exactly the integrand of the tensor version. The forces, the stiffness
+and the state variables agree up to round-off (\pos{tests/test_voigt.py});
+only the computing time differs:
+
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+Time per element (one call) & Tensor & Voigt & Factor\\
+\midrule
+CPE4 & 0.81\,ms & 0.11\,ms & 8\\
+C3D8 & 4.7\,ms & 0.31\,ms & 15\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Recommended workflow for a new material model:} develop and test it in
+tensor notation, then add the Voigt version and compare the two with the
+conversion functions of \pos{voigt.py} (\code{strain\_to\_voigt},
+\code{stress\_to\_voigt}, \code{stiffness\_to\_voigt}). The conversion of the
+stiffness assumes the minor symmetries.
+
 \subsection{Assembly}\label{sec:assembly}
 
 Global dof (0-based) of node $A$ (1-based) in direction $i$:
@@ -92,14 +177,61 @@ assembly is the sum over all elements
   \ve f^{vol}=\Assem_{e=1}^{n_{el}}\ve f^{vol}_e,\qquad
   \ve K=\Assem_{e=1}^{n_{el}}\ve K_e,
 \end{equation}
-in the code \code{fint[gdof] += finte} and \code{K[np.ix\_(gdof,gdof)] += Ke}.
+in the code \code{fint[gdof] += finte} and \code{add\_to\_matrix(K,gdof,Ke)}.
 The contact elements are added to the same global quantities \code{fcont} and
-\code{K} after the element loop. The matrices are dense (\code{numpy}), which
-is sufficient for the small test examples.
+\code{K} after the element loop.
 
 Rotational dofs of coupling reference nodes are appended at the \emph{end} of
 the global vector (index $\ge n_{df}n_{np}$), since the continuum elements have
 no rotations.
+
+\subsubsection{Sparse storage of the global stiffness matrix}\label{sec:sparse}
+
+An entry $K_{IJ}$ is only non-zero if the dofs $I$ and $J$ belong to a common
+element, contact pair or constraint. The number of non-zero entries per row is
+therefore bounded (interior node of a regular C3D8 mesh: 27 neighbouring
+nodes, 81 entries) and does not depend on the size of the model. A dense
+matrix stores all $n^2$ entries, and its factorization needs $\mathcal O(n^3)$
+operations. The code stores the non-zero entries only
+(\pos{sparse_matrix.py}):
+\begin{enumerate}
+\item \textbf{Collect.} \code{SparseAssembler} appends every element or
+  contact matrix as triplets $(I,J,K_{IJ})$ (coordinate format, COO). Nothing
+  is summed up yet, so an entry can occur several times.
+\item \textbf{Sum up.} After the element and contact loops, \code{tocsr()}
+  converts the triplets into compressed row storage (CSR: values, column
+  indices, start of every row). Entries with the same $(I,J)$ are added in
+  this step, which is the assembly operator $\mathsf A$.
+\item \textbf{Reduce and solve.} The free dofs are selected by index, or the
+  constraints are eliminated with the sparse matrix $\ve T_F$
+  (Section~\ref{sec:elim}). The result is solved with a sparse LU
+  decomposition (Section~\ref{sec:newton}).
+\end{enumerate}
+Example: for two truss elements with the stiffness $k$ and the dofs $(0,1)$ and
+$(1,2)$, the triplets $(1,1,k)$ of the first and $(1,1,k)$ of the second
+element are stored separately and become $K_{11}=2k$ in \code{tocsr()}.
+
+The sparse storage changes the storage and the solution, \emph{not} the element
+loop. Times per Newton iteration for a 2D block (3200 CPE4 elements, 6642
+dofs):
+
+\begin{center}\small
+\begin{tabular}{lcc}
+\toprule
+ & Element loop and contact & Solution\\
+\midrule
+dense matrix, tensor notation & 2.9\,s & 0.82\,s\\
+sparse matrix, tensor notation & 3.0\,s & 0.02\,s\\
+sparse matrix, Voigt notation & 0.42\,s & 0.02\,s\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+With the sparse solver the element loop dominates the computing time, which is
+why the Voigt version of the element (Section~\ref{sec:voigt}) is worthwhile
+for larger models. (Times measured on one computer; only the ratios are
+meaningful.) A dense \code{numpy} matrix is still accepted by
+\code{add\_to\_matrix} and by the solver; the tests use it to compare both.
 
 \subsection{Residual, Newton-Raphson method and load increments}\label{sec:newton}
 
@@ -110,12 +242,18 @@ Residual and tangent:
 \end{equation}
 (\code{fint} is already negative, \code{fsur} are the nodal loads \code{*CLOAD}.)
 
-\textbf{Load steps:} $t_n=n\,\Delta t$, $n=1,\dots,\min(\text{maxstep},\,t_{end}/\Delta t)$.
-At the beginning of every increment:
+\textbf{Steps and increments:} The analysis consists of one or several steps
+(\code{*STEP}), which are divided into increments $t_n=t_{n-1}+\Delta t$.
+Without convergence the increment is repeated with $\Delta t/2$ (cutback),
+after fast convergence $\Delta t$ is increased again (rules: README,
+\code{*STATIC}). At the beginning of every increment:
 \begin{enumerate}[itemsep=0pt]
-\item $\lambda_n=\lambda(t_n)$ from the load curve;
-\item $\ve f^{sur}=\lambda_n\hat{\ve F}$, $\ve u_D=\lambda_n\hat{\ve u}$
-  (Dirichlet values are set directly);
+\item $\lambda_n=\lambda(t_n)$ from the load curve of the step;
+\item $\ve f^{sur}$ and $\ve u_D$ (Dirichlet values are set directly). In the
+  first step or with an amplitude, $\ve f^{sur}=\lambda_n\hat{\ve F}$ and
+  $\ve u_D=\lambda_n\hat{\ve u}$. In a later step without amplitude the values
+  change from those at the beginning of the step to the new ones,
+  $(1-\lambda_n)(\cdot)_0+\lambda_n(\cdot)_1$;
 \item set the dependent dofs consistently: $\ve u_s=\ve C\ve u_m$.
 \end{enumerate}
 
@@ -137,10 +275,12 @@ variables and friction anchor points are committed.
 \begin{equation}
   \ve f^{reac}_D=-\ve R_D=-\big(\ve f^{int}+\ve f^{vol}+\ve f^{sur}+\ve f^{dyn}+\ve f^{cont}\big)_D.
 \end{equation}
-The system of equations is solved with \code{numpy.linalg.solve}; beforehand
-it is checked whether dofs without stiffness exist (e.g.\ unconnected nodes or
-rotations that are not coupled) and whether the system is singular (rigid
-body motion).
+The system of equations is solved with a sparse direct solver (SuperLU,
+\code{scipy.sparse.linalg.splu}), which also works for the non-symmetric
+matrices of friction. Beforehand it is checked whether dofs without stiffness
+exist (e.g.\ unconnected nodes or rotations that are not coupled). A singular
+system (rigid body motion) gives an error message, a very large estimated
+condition number a warning.
 
 \subsection{Penalty contact with a rigid body}\label{sec:rigid}
 
@@ -365,14 +505,16 @@ rotation_dofs, tie_preprocessing,          constraints: coefficients C
 coupling_preprocessing
 input_data                                 elements, edof, Dirichlet/Neumann dofs
 tie_transformation                         T, T_F
-for n = 1..nsteps:                         load increments
-    lam_n = lam(t_n); f_sur = lam_n*F_hat; u_D = lam_n*u_hat; u_s = C u_m
+for every step, for every increment:       *STEP, *STATIC
+    lam_n = lam(t_n); f_sur, u_D; u_s = C u_m
     while ||R|| > tol:                     Newton
-        assembly           -> f_int, f_vol, K            (elements)
-        contact_rigid/nts  -> f_cont, K += K_cont        (+ friction)
+        assembly           -> f_int, f_vol, K triplets   (elements)
+        contact            -> f_cont, K triplets         (+ friction)
+        K = tocsr()                                      (sum up triplets)
         R = f_int + f_vol + f_sur + f_dyn + f_cont
         solve:  K_FF du_F = R_F  or  T_F^T K T_F du_F = T_F^T R
         friction: step length alpha
+    no convergence: u = u_n, repeat with dt/2            (cutback)
     u_n = u;  friction_commit;  statVar0 = statVar
     reactions, constraint forces, output (.vtu, .vtp, terminal)
 \end{lstlisting}
