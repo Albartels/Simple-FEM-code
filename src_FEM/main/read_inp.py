@@ -51,10 +51,14 @@
 #                               two grooves, the contact angle follows the
 #                               displacements. Second data line: axis point
 #                               (x, y, z), axis direction (x, y, z), lead
-#   *SOLID SECTION, ELSET=name, MATERIAL=name
+#   *SOLID SECTION, ELSET=name, MATERIAL=name [, FORMULATION=TENSOR|VOIGT]
 #                               optional data line: cross section area
 #                               (required for truss elements T1D2, T3D2,
 #                               not used for springs with *HERTZ)
+#                               FORMULATION (no Abaqus parameter, only CPE4
+#                               and C3D8): element routine in tensor
+#                               notation (default) or the faster one in
+#                               Voigt notation, same results
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one or several steps):
@@ -210,6 +214,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
+# Element_type of CPE4 and C3D8 with *SOLID SECTION, FORMULATION=VOIGT
+VOIGT_TYPE=6
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -549,6 +555,10 @@ def read_model(blocks):
             material=require(b,'MATERIAL').upper()
             if elset not in model.elsets:
                 b.error('element set %s not defined' %elset)
+            if (b.params.get('FORMULATION') or 'TENSOR').upper() not in \
+                    ['TENSOR','VOIGT']:
+                b.error('FORMULATION=%s not supported (supported: TENSOR, '
+                        'VOIGT)' %b.params['FORMULATION'])
             area=None
             if len(b.data)>0 and len(b.data[0][0])>0:
                 area=to_float(b,b.data[0][0][0],b.data[0][1])
@@ -1026,6 +1036,11 @@ def read_inp(filename):
                             'elements, element %i is %s' %(matname,e,etype))
                 formulation=GROOVE_TYPE if len(mat['HERTZ'])>3 \
                     else SPRING_TYPE
+            elif (b.params.get('FORMULATION') or '').upper()=='VOIGT':
+                if formulation!=1:
+                    b.error('FORMULATION=VOIGT is only possible for CPE4 and '
+                            'C3D8 elements, element %i is %s' %(e,etype))
+                formulation=VOIGT_TYPE
             if formulation not in entry:
                 if formulation in [SPRING_TYPE,GROOVE_TYPE]:
                     parameter=mat['HERTZ']
