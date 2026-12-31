@@ -34,7 +34,7 @@ from src_FEM.contact.friction import STICK, SLIP
 from src_FEM.contact.penalty_contact_nts3d import tangential_kinematics, \
     nts3d_friction
 from src_FEM.contact.penalty_contact_nts3d import nts3d_kinematics, \
-    nts3d_element, shape_quad
+    nts3d_element
 
 EXAMPLES = os.path.join(ROOT, 'examples')
 NDF = 3

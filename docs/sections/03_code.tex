@@ -18,7 +18,7 @@ File & Content\\
 \pos{src_FEM/main/coupling_constraint.py} & couplings RBE2/RBE3, rotational dofs\\
 \pos{src_FEM/main/pretension.py} & bolt pretension, see \pos{docs/bolt_pretension.md}\\
 \pos{src_FEM/main/help_functions.py} & load curve $\lambda(t)$\\
-\pos{src_FEM/element/ansatz_function.py} & Gauss points and shape functions\\
+\pos{src_FEM/element/ansatz_function.py} & Gauss points, shape functions (elements, 3D contact, tie), B-matrix\\
 \pos{src_FEM/element/element_linear_elastic.py} & continuum element 2D/3D, tensor notation\\
 \pos{src_FEM/element/element_linear_elastic_voigt.py} & continuum element 2D/3D, Voigt notation\\
 \pos{src_FEM/element/element_linear_elastic_1d.py} & truss element 1D\\
@@ -76,8 +76,8 @@ Paths are given relative to \pos{src_FEM/}.
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:18}\\
-Shape functions $N_A$, $\partial N_A/\partial\xi$ (1D l.\,71, 2D l.\,81, 3D l.\,99) & \ref{sec:iso} & \pos{element/ansatz_function.py:65}\\
+Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:23}\\
+Shape functions $N_A$, $\partial N_A/\partial\xi$ (corner coordinates l.\,72) & \ref{sec:iso} & \pos{element/ansatz_function.py:85}\\
 Lamé constants $\mu,\lambda$ & \ref{sec:mat} & \pos{element/hook_material.py:26-28}\\
 $\te\sigma=2\mu\te\varepsilon+\lambda\tr\te\varepsilon\,\ve I$ & \ref{sec:mat} & \pos{element/hook_material.py:33}\\
 $\Cbb_{ijkl}$ & \ref{sec:mat} & \pos{element/hook_material.py:34-35}\\
@@ -90,9 +90,9 @@ Averaged stress, volume (\code{statVar}) & \ref{sec:elem} & \pos{element/element
 $\ve f^{vol}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:95}\\
 $\ve f^{int}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:96-97}\\
 $K_{e,AiBj}=\int N_{A,k}\Cbb_{ikjl}N_{B,l}\dd V$ (\code{Ke4}, \code{einsum}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:22}, \pos{:102-103}\\
-Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:26-37}\\
-Voigt: $\te\varepsilon=\ve B\ve u_e$, material call & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:74}\\
-Voigt: $\ve f^{vol}_e$, $\ve f^{int}_e$, $\ve K_e=\int\ve B^T\hat{\Cbb}\ve B\dd V$ & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:78-80}\\
+Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/ansatz_function.py:114-126}\\
+Voigt: $\te\varepsilon=\ve B\ve u_e$, material call & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:60}\\
+Voigt: $\ve f^{vol}_e$, $\ve f^{int}_e$, $\ve K_e=\int\ve B^T\hat{\Cbb}\ve B\dd V$ & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:64-66}\\
 Voigt: $\hat{\Cbb}$, $\hat{\te\sigma}=\hat{\Cbb}\hat{\te\varepsilon}$ & \ref{sec:elem} & \pos{element/hook_material_voigt.py:23-25}\\
 Conversion tensor $\leftrightarrow$ Voigt & \ref{sec:elem} & \pos{element/voigt.py:30-50}\\
 Truss: $\dd V=A\dd X$ & \ref{sec:elem} & \pos{element/element_linear_elastic_1d.py:59}\\
@@ -158,21 +158,21 @@ Step length $\alpha$ & \ref{sec:stab} & \pos{contact/friction.py:190-197}\\
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Shape functions line / quadrilateral of the master facets & \ref{sec:elim} & \pos{main/tie_constraint.py:67}, \pos{:72}\\
-Projection onto line / quadrilateral (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:89}, \pos{:100}\\
-Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:130-141}\\
-Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:150}\\
-node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:183}\\
-Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:213}\\
-Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:239}\\
-Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,328) & \ref{sec:elim} & \pos{main/tie_constraint.py:283-335}\\
-Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:341}\\
-Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:460-507}\\
-Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:521-529}\\
-$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:536-550}\\
-Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:558}\\
-$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:568}\\
-Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:578}\\
+Shape functions line / quadrilateral of the master facets & \ref{sec:iso}/\ref{sec:elim} & \pos{element/ansatz_function.py:85}\\
+Projection onto line / quadrilateral (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:69}, \pos{:80}\\
+Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:110-121}\\
+Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:130}\\
+node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:163}\\
+Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:193}\\
+Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:219}\\
+Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,308) & \ref{sec:elim} & \pos{main/tie_constraint.py:263-315}\\
+Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:321}\\
+Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:440-487}\\
+Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:501-509}\\
+$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:516-530}\\
+Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:538}\\
+$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:548}\\
+Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:558}\\
 Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:78}\\
 Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:88}\\
 Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:127}, \pos{:145}\\
@@ -202,7 +202,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   \code{master\_segments}), friction (\code{mu}, \code{eps\_T}, \code{hist},
   \code{hist\_trial}, \code{slipdir}, \code{lambda\_n}) and output (\code{gap},
   \code{nactive}, \code{state}, \code{tforce}, \code{fcont}).
-\item \code{tie} (\pos{tie_constraint.py:536}): \code{T}, \code{TF}, \code{Ts},
+\item \code{tie} (\pos{tie_constraint.py:516}): \code{T}, \code{TF}, \code{Ts},
   \code{slaveDofs}, \code{indepDofs}, \code{freeIndepDofs}, \code{tieDofs}.
 \end{itemize}
 
@@ -244,9 +244,4 @@ added after testing, see the workflow in Section~\ref{sec:voigt}.
 \item The element loop runs in Python and dominates the computing time of most
   models; \code{FORMULATION=VOIGT} reduces it (Section~\ref{sec:voigt}).
 \item The body force \code{*DLOAD} is not scaled with the load curve.
-\item In \code{shape\_function} and the element routines, the shape function
-  index is computed as \code{aa + nqp*q}. This is correct as long as
-  \code{nqp == nen} or \code{nqp == 1} (all existing element types); for other
-  combinations (e.g.\ 9 Gauss points with 4 nodes) the index would have to be
-  \code{aa + nen*q}.
 \end{itemize}

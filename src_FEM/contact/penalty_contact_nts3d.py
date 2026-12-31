@@ -74,13 +74,8 @@ import numpy as np
 
 from src_FEM.main.sparse_matrix import add_to_matrix
 
+from src_FEM.element.ansatz_function import shape_function, D2N_QUAD
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
-
-# corner coordinates of the bilinear quadrilateral
-XI_A=np.array([-1.0,1.0,1.0,-1.0])
-ETA_A=np.array([-1.0,-1.0,1.0,1.0])
-# mixed second derivative d2N_a/dxi deta (constant)
-D2N=0.25*XI_A*ETA_A
 
 # tolerance of the projection: |xi|<=1+XI_TOL (slave nodes on edges between
 # two master faces are found despite round-off)
@@ -92,21 +87,14 @@ XI_TOL=1.0e-8
 XI_EXT=0.02
 
 
-def shape_quad(xi):
-    # shape functions N_a and derivatives dN_a/dxi^al (2x4)
-    N=0.25*(1.0+XI_A*xi[0])*(1.0+ETA_A*xi[1])
-    dN=0.25*np.array([XI_A*(1.0+ETA_A*xi[1]),ETA_A*(1.0+XI_A*xi[0])])
-    return (N,dN)
-
-
 def project_on_face(xs,Xm,maxiter=30,tol=1.0e-13):
     # closest point projection of xs onto the bilinear face Xm (4x3)
     # returns xi (None if the local Newton iteration fails)
     xi=np.zeros(2)
-    x12=D2N@Xm
+    x12=D2N_QUAD@Xm
     for _ in range(maxiter):
-        (N,dN)=shape_quad(xi)
-        a=dN@Xm
+        (N,dN)=shape_function(2,4,xi)
+        a=dN.T@Xm
         r=xs-N@Xm
         res=a@r
         J=a@a.T
@@ -131,14 +119,14 @@ def nts3d_kinematics(xs,Xm,xi=None):
         xi=project_on_face(xs,Xm)
         if xi is None:
             return None
-    (N,dN)=shape_quad(xi)
-    a=dN@Xm
+    (N,dN)=shape_function(2,4,xi)
+    a=dN.T@Xm
     nn=np.cross(a[0],a[1])
     n=nn/np.linalg.norm(nn)
     g=np.dot(xs-N@Xm,n)
     m=a@a.T
     h=np.zeros((2,2))
-    h[0,1]=h[1,0]=np.dot(D2N@Xm,n)
+    h[0,1]=h[1,0]=np.dot(D2N_QUAD@Xm,n)
     return (xi,g,n,a,m,h,N,dN)
 
 
@@ -153,7 +141,7 @@ def nts3d_element(xs,Xm,eps,kin=None):
     Nv=np.concatenate([n]+[-N[k]*n for k in range(4)])
     T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(4)])
        for al in range(2)]
-    Na=[np.concatenate([z3]+[dN[al,k]*n for k in range(4)])
+    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(4)])
         for al in range(2)]
 
     mi=np.linalg.inv(m)
@@ -194,20 +182,20 @@ def tangential_kinematics(xs,Xm,xi0):
     xi=project_on_face(xs,Xm)
     if xi is None:
         return None
-    (N,dN)=shape_quad(xi)
-    a=dN@Xm
+    (N,dN)=shape_function(2,4,xi)
+    a=dN.T@Xm
     nn=np.cross(a[0],a[1])
     n=nn/cnorm(nn)
     gN=np.dot(xs-N@Xm,n)
     m=a@a.T
     h=np.zeros((2,2),dtype=Xm.dtype)
-    h[0,1]=h[1,0]=np.dot(D2N@Xm,n)
+    h[0,1]=h[1,0]=np.dot(D2N_QUAD@Xm,n)
     z3=np.zeros(3)
 
     Nv=np.concatenate([n]+[-N[k]*n for k in range(4)])
     T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(4)])
        for al in range(2)]
-    Na=[np.concatenate([z3]+[dN[al,k]*n for k in range(4)])
+    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(4)])
         for al in range(2)]
     mi=np.linalg.inv(m)
     Ai=np.linalg.inv(m-gN*h)
@@ -220,7 +208,7 @@ def tangential_kinematics(xs,Xm,xi0):
         for be in range(2):
             dn=dn-mi[al,be]*np.outer(a[be],w)
 
-    (N0,_)=shape_quad(np.asarray(xi0,dtype=float))
+    (N0,_)=shape_function(2,4,np.asarray(xi0,dtype=float))
     d=xs-N0@Xm
     dd=np.hstack([np.eye(3)]+[-N0[k]*np.eye(3) for k in range(4)])
     dn_=np.dot(d,n)
@@ -233,14 +221,14 @@ def anchor_after_slip(xs,Xm,xi,t,eps_T,xi0):
     # anchor xi_0 with eps_T P (x_s - x_m(xi_0)) = t: the tangential
     # components (tangent vectors a_al at the projection point xi) of
     # x_s - x_m(xi_0) - t/eps_T vanish
-    (N,dN)=shape_quad(xi)
-    a=dN@Xm
+    (N,dN)=shape_function(2,4,xi)
+    a=dN.T@Xm
     y=xs-t/eps_T
     z=np.array(xi0,dtype=float)
     for _ in range(30):
-        (Nz,dNz)=shape_quad(z)
+        (Nz,dNz)=shape_function(2,4,z)
         r=a@(y-Nz@Xm)
-        J=a@(dNz@Xm).T
+        J=a@(dNz.T@Xm).T
         dz=np.linalg.solve(J,r)
         z=z+dz
         if np.max(np.abs(dz))<1.0e-13:
@@ -313,7 +301,7 @@ def anchor3d(contact,ii,jj,ns,x,x_n):
         return xi0
     # the slave node changed the face: the material anchor point on the old
     # face is projected onto the new one (kept fixed in the tangent)
-    (N0,_)=shape_quad(xi0)
+    (N0,_)=shape_function(2,4,xi0)
     pnt=N0@np.array([x(nn) for nn in faces[jj0]])
     z=project_on_face(pnt,np.array([x(nn) for nn in faces[jj]]))
     return xi0 if z is None else z

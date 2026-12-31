@@ -46,12 +46,12 @@ def element_linear_elastic(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
     w1,q1=gaussintegrationdata(ndm,nqp)
     
     # shape functions for whole element
-    shp,dshp=shape_function(ndm,nen,nqp,q1) # dshp(nen,ndm)
+    shp,dshp=shape_function(ndm,nen,q1) # shp[q,a], dshp[q,a,i]
 
     for q in range(nqp):
         
         # calculate the jacobian
-        Jac=np.tensordot(Xe,dshp[range(nqp*q,nen+nqp*q)],1)
+        Jac=np.tensordot(Xe,dshp[q],1)
         
         # calculate the determinate of jacobian
         detJac=np.linalg.det(Jac)
@@ -67,7 +67,7 @@ def element_linear_elastic(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
         invJac=np.linalg.inv(Jac)
         
         # gradient of shape functions G=dN/ds * ds/dX
-        G=np.tensordot(dshp[range(nqp*q,nqp*q+nen)],invJac,1)
+        G=np.tensordot(dshp[q],invJac,1)
 
         # calculate gradient of deformation
         h1=xe.dot(G)
@@ -92,7 +92,7 @@ def element_linear_elastic(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
         # loop over entry aa
         for aa in range(nen):
             # fdyne is in this case zero
-            fvole[range(aa*ndm,(aa+1)*ndm)]+=shp[aa+nqp*q]*b_vec*dV
+            fvole[range(aa*ndm,(aa+1)*ndm)]+=shp[q,aa]*b_vec*dV
             finte[range(aa*ndm,(aa+1)*ndm)]+=\
                 -np.tensordot(sig[:ndm,:ndm],G[aa],1)*dV
                     

@@ -3,8 +3,11 @@
 ###############################################################################
 # The function gaussintegrationdata() defines the Gauss points in the local 
 # coordinates q and the weighting factors w for the element integration.
-# The function shape_function() defines the shape functiosn and its derivatives
-# w.r.t the local coordinates q of the different element types 
+# The function shape_function() defines the shape functions and their derivatives
+# w.r.t. the local coordinates. It is the only definition of the shape functions
+# and is used by the elements, the 3d contact and the tie constraints
+# (exception: 2d node-to-segment contact, closed form with xi in [0,1]).
+# The function b_matrix() defines the strain-displacement matrix in Voigt notation.
 #
 # coded by abartels
 ###############################################################################
@@ -13,6 +16,8 @@
 import numpy as np
 import sys
 from numpy import sqrt
+
+from src_FEM.element.voigt import VOIGT
 
 
 def gaussintegrationdata(ndm,nqp):
@@ -62,92 +67,60 @@ def gaussintegrationdata(ndm,nqp):
     return (w,q)
 
 
-def shape_function(ndm,nen,nqp,q):
-    
-    # initialization of shape function and its derivative
-    shp=np.zeros(nen*nqp)
-    dshp=np.zeros((nen*nqp,ndm))
-    
-    if ndm==1:
-        if nen==2:
-            for ii in range(nqp):
-                shp[0+nqp*ii]=0.5*(1.0-q[ii][0]);
-                shp[1+nqp*ii]=0.5*(1.0+q[ii][0]);
-    			# derivative of shp w.r.t general. coordinate
-                dshp[0+nqp*ii][0]=-0.5;
-                dshp[1+nqp*ii][0]=0.5;
-        else:
-            sys.exit('so far no further implementation for 1D elements')
-    elif ndm==2:
-        if nen==4:
-            for ii in range(nqp):
-                shp[0+nqp*ii]=0.25*(1.0-q[ii][0])*(1.0-q[ii][1]);
-                shp[1+nqp*ii]=0.25*(1.0+q[ii][0])*(1.0-q[ii][1]);
-                shp[2+nqp*ii]=0.25*(1.0+q[ii][0])*(1.0+q[ii][1]);
-                shp[3+nqp*ii]=0.25*(1.0-q[ii][0])*(1.0+q[ii][1]);
-                # derivative of shp w.r.t general. coordinate
-                dshp[0+nqp*ii][0]=-0.25*(1.0-q[ii][1]);
-                dshp[0+nqp*ii][1]=-0.25*(1.0-q[ii][0]);
-                dshp[1+nqp*ii][0]= 0.25*(1.0-q[ii][1]);
-                dshp[1+nqp*ii][1]=-0.25*(1.0+q[ii][0]);
-                dshp[2+nqp*ii][0]= 0.25*(1.0+q[ii][1]);
-                dshp[2+nqp*ii][1]= 0.25*(1.0+q[ii][0]);
-                dshp[3+nqp*ii][0]=-0.25*(1.0+q[ii][1]);
-                dshp[3+nqp*ii][1]= 0.25*(1.0-q[ii][0]);
-        else:
-            sys.exit('2D error: so far no implementation for nen:',str(nen))
-    elif ndm==3:
-        if nen==8:
-            for ii in range(nqp):
-                shp[0+nqp*ii]=0.125*(1.0-q[ii][0])*(1.0-q[ii][1])*(1.0-q[ii][2]);
-                shp[1+nqp*ii]=0.125*(1.0+q[ii][0])*(1.0-q[ii][1])*(1.0-q[ii][2]);
-                shp[2+nqp*ii]=0.125*(1.0+q[ii][0])*(1.0+q[ii][1])*(1.0-q[ii][2]);
-                shp[3+nqp*ii]=0.125*(1.0-q[ii][0])*(1.0+q[ii][1])*(1.0-q[ii][2]);
-                shp[4+nqp*ii]=0.125*(1.0-q[ii][0])*(1.0-q[ii][1])*(1.0+q[ii][2]);
-                shp[5+nqp*ii]=0.125*(1.0+q[ii][0])*(1.0-q[ii][1])*(1.0+q[ii][2]);
-                shp[6+nqp*ii]=0.125*(1.0+q[ii][0])*(1.0+q[ii][1])*(1.0+q[ii][2]);
-                shp[7+nqp*ii]=0.125*(1.0-q[ii][0])*(1.0+q[ii][1])*(1.0+q[ii][2]);
+# corner coordinates xi_a of the elements with (multi-)linear shape functions,
+# key: (ndm,nen)
+CORNERS={
+    (1,2): np.array([[-1.0],[1.0]]),
+    (2,4): np.array([[-1.0,-1.0],[1.0,-1.0],[1.0,1.0],[-1.0,1.0]]),
+    (3,8): np.array([[-1.0,-1.0,-1.0],[1.0,-1.0,-1.0],
+                     [1.0,1.0,-1.0],[-1.0,1.0,-1.0],
+                     [-1.0,-1.0,1.0],[1.0,-1.0,1.0],
+                     [1.0,1.0,1.0],[-1.0,1.0,1.0]])}
 
-			    # derivatives of shape functions w.r.t. local coordinates
-                dshp[0+nqp*ii][0]=-0.125*(1.0-q[ii][1])*(1.0-q[ii][2]);
-                dshp[0+nqp*ii][1]=-0.125*(1.0-q[ii][0])*(1.0-q[ii][2]);
-                dshp[0+nqp*ii][2]=-0.125*(1.0-q[ii][0])*(1.0-q[ii][1]);
-                
-                dshp[1+nqp*ii][0]= 0.125*(1.0-q[ii][1])*(1.0-q[ii][2]);
-                dshp[1+nqp*ii][1]=-0.125*(1.0+q[ii][0])*(1.0-q[ii][2]);
-                dshp[1+nqp*ii][2]=-0.125*(1.0+q[ii][0])*(1.0-q[ii][1]);
-                
-                dshp[2+nqp*ii][0]= 0.125*(1.0+q[ii][1])*(1.0-q[ii][2]);
-                dshp[2+nqp*ii][1]= 0.125*(1.0+q[ii][0])*(1.0-q[ii][2]);
-                dshp[2+nqp*ii][2]=-0.125*(1.0+q[ii][0])*(1.0+q[ii][1]);
-                
-                dshp[3+nqp*ii][0]=-0.125*(1.0+q[ii][1])*(1.0-q[ii][2]);
-                dshp[3+nqp*ii][1]= 0.125*(1.0-q[ii][0])*(1.0-q[ii][2]);
-                dshp[3+nqp*ii][2]=-0.125*(1.0-q[ii][0])*(1.0+q[ii][1]);
-                
-                dshp[4+nqp*ii][0]=-0.125*(1.0-q[ii][1])*(1.0+q[ii][2]);
-                dshp[4+nqp*ii][1]=-0.125*(1.0-q[ii][0])*(1.0+q[ii][2]);
-                dshp[4+nqp*ii][2]= 0.125*(1.0-q[ii][0])*(1.0-q[ii][1]);
-                
-                dshp[5+nqp*ii][0]= 0.125*(1.0-q[ii][1])*(1.0+q[ii][2]);
-                dshp[5+nqp*ii][1]=-0.125*(1.0+q[ii][0])*(1.0+q[ii][2]);
-                dshp[5+nqp*ii][2]= 0.125*(1.0+q[ii][0])*(1.0-q[ii][1]);
-                
-                dshp[6+nqp*ii][0]= 0.125*(1.0+q[ii][1])*(1.0+q[ii][2]);
-                dshp[6+nqp*ii][1]= 0.125*(1.0+q[ii][0])*(1.0+q[ii][2]);
-                dshp[6+nqp*ii][2]= 0.125*(1.0+q[ii][0])*(1.0+q[ii][1]);
-                
-                dshp[7+nqp*ii][0]=-0.125*(1.0+q[ii][1])*(1.0+q[ii][2]);
-                dshp[7+nqp*ii][1]= 0.125*(1.0-q[ii][0])*(1.0+q[ii][2]);
-                dshp[7+nqp*ii][2]= 0.125*(1.0-q[ii][0])*(1.0+q[ii][1]);
-        else:
-            sys.exit('so far no further implementation for 3D elements')
-    else:
-        sys.exit('fatal error ndm:',str(ndm))    
+# mixed second derivative d2N_a/dxi deta of the 4-noded quadrilateral
+# (constant, the other second derivatives are zero)
+D2N_QUAD=0.25*CORNERS[2,4][:,0]*CORNERS[2,4][:,1]
+
+
+def shape_function(ndm,nen,xi):
+    # shape functions and derivatives w.r.t. the local coordinates at one or
+    # several points; the only definition for elements, contact and tie
+    #   N_a = prod_i 1/2 (1 + xi_ai xi_i)     (xi_a: corner a)
+    # input:  xi   (...,ndm)      local coordinates, real or complex
+    #                             (complex step derivatives)
+    # output: shp  (...,nen)      N_a
+    #         dshp (...,nen,ndm)  dN_a/dxi_i
+    # e.g. Gauss points q (nqp,ndm) -->> shp[q,a], dshp[q,a,i]
+    if (ndm,nen) not in CORNERS:
+        sys.exit('Error: no shape functions for ndm=%i, nen=%i' %(ndm,nen))
+    c=CORNERS[ndm,nen]
+    xi=np.asarray(xi)
     
+    # factors 1/2 (1 + xi_ai xi_i) of all nodes and directions (...,nen,ndm)
+    f=0.5*(1.0+c*xi[...,None,:])
+    dshp=0.5*c*np.ones_like(f)
+    shp=f[...,0]
+    for ii in range(1,ndm):
+        shp=shp*f[...,ii]
+    # product rule: factors of all other directions
+    for ii in range(ndm):
+        for jj in range(ndm):
+            if jj!=ii:
+                dshp[...,ii]*=f[...,jj]
     
     return (shp,dshp)
 
 
-
-
+def b_matrix(G):
+    # strain-displacement matrix B [6 x ndm*nen] in Voigt notation (order of
+    # the components see voigt.py): eps = B ue, G=dN/dX [nen x ndm], real or
+    # complex (2d plane strain: the rows 33, 23 and 13 are zero)
+    (nen,ndm)=G.shape
+    B=np.zeros((6,ndm*nen),dtype=G.dtype)
+    for row,(i,j) in enumerate(VOIGT):
+        if i>=ndm or j>=ndm:
+            continue
+        B[row,i::ndm]=G[:,j]
+        if i!=j:
+            B[row,j::ndm]=G[:,i]
+    return B
