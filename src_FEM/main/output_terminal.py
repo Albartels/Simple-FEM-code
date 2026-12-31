@@ -40,6 +40,26 @@ def output_terminal(ndm,ndf,nnp,X1,u,forces):
     return 0
 
 
+def output_springs(elements):
+
+    # compression and force of the springs (material law *HERTZ)
+    springs=[(ee,el) for ee,el in enumerate(elements)
+             if el.mat.Element_type in [4,5]]
+    if len(springs)==0:
+        return 0
+    print('*'*72)
+    print('*'*3+' S P R I N G S  (force F: compression)')
+    print('*'*72)
+    print('  Elem.   Node 1   Node 2  Compression        Force  State')
+    for ee,el in springs:
+        print('%7i  %7i  %7i  %+8.4E  %+8.4E  %s'
+              %(ee+1,el.cn[0],el.cn[1],el.statVar[11],-el.statVar[10],
+                'closed' if el.statVar[11]>0.0 else 'open'))
+    print('\n')
+
+    return 0
+
+
 def output_contact(ndm,ndf,contact,fcont):
 
     # gap and contact force of all slave nodes

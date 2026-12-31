@@ -178,6 +178,11 @@ def friction_commit(contact, load_factor):
     if getattr(contact, 'mu', 0.0) > 0.0 and hasattr(contact, 'hist_trial'):
         contact.hist = list(contact.hist_trial)
     contact.lambda_n = load_factor
+    # rigid surface: translation of the converged increment
+    if hasattr(contact, 'u_R'):
+        contact.uR_n = contact.u_R*load_factor
+    # mortar contact: D, M rows at the beginning of the increment (cache)
+    contact.rows_cache = {}
     # slip directions of the iterations: start again in the next increment
     contact.slipdir = [None]*len(contact.slave_nodes)
 

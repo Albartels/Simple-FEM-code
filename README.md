@@ -7,10 +7,11 @@ The purpose of this Finite Element program is a have a simple Python-based envir
 Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface and surface-to-surface (mortar) contact between deformable bodies in 3D (see below). 
 
 ### Running the code
-The following Finite Element code is written in Python. For execution of the program the standard module numpy and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
+The following Finite Element code is written in Python. For execution of the program the standard modules numpy and scipy (sparse matrices, sparse direct solver) and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
 
 ```
 python FEM.py examples/truss_1d.inp
+python FEM.py examples/truss_3d.inp
 python FEM.py examples/L_shape_plane_strain.inp
 python FEM.py examples/beam_3d.inp
 python FEM.py examples/contact_nts_2d.inp
@@ -68,17 +69,35 @@ Supported keywords:
 | `*ELSET, ELSET=name [, GENERATE]` | elements / element sets, or start, end, increment |
 | `*MATERIAL, NAME=name` | |
 | `*ELASTIC` | E [, nu] |
-| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements) |
+| `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
+| `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
+| `*SOLID SECTION, ELSET=name, MATERIAL=name` | cross section area (only truss elements, not for `*HERTZ`) |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
-| `*STEP [, INC=n]` | (n: maximum number of increments) |
-| `*STATIC` | time increment, total time |
-| `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword) |
-| `*BOUNDARY [, AMPLITUDE=name]` | node/nset, first dof [, last dof [, value]] or node/nset, ENCASTRE/PINNED |
-| `*CLOAD [, AMPLITUDE=name]` | node/nset, dof, value |
-| `*DLOAD [, AMPLITUDE=name]` | elset, BX/BY/BZ, value (body force) |
+| `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
+| `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
+| `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword; also for the following steps) |
+| `*BOUNDARY [, AMPLITUDE=name] [, OP=MOD/NEW]` | node/nset, first dof [, last dof [, value]] or node/nset, ENCASTRE/PINNED |
+| `*CLOAD [, AMPLITUDE=name] [, OP=MOD/NEW]` | node/nset, dof, value |
+| `*DLOAD [, AMPLITUDE=name]` | element/elset, BX/BY/BZ, value (body force per volume, acts only on these elements; several loads are summed up; only model data or first step) |
 | `*END STEP` | |
 
-Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Only one element type and one step per model are supported. All prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise the only defined amplitude, otherwise a linear ramp over the step time. The keywords for contact, tie constraints and couplings are described below.
+Element types: `T1D2` (2-node truss in 1D, not an Abaqus type), `T3D2` (2-node truss in 3D), `CPE4` (4-node plane strain), `C3D8` (8-node hexahedron). Element types of the same dimension can be combined in one model, i.e. `T3D2` and `C3D8` (see below). In each step the prescribed displacements and loads are scaled with one load curve: the amplitude referenced in the step, otherwise (models with one step) the only defined amplitude, otherwise a linear ramp over the step time (see *Several steps*). The keywords for contact, tie constraints and couplings are described below.
+
+#### Automatic incrementation (cutback)
+If the Newton iteration of an increment does not converge within the maximum number of iterations (`*SOLVER CONTROLS`), the increment is repeated from the last converged state with half the time increment (cutback); the displacements, the state variables and the friction history of the failed attempt are discarded. With contact, an error of the linear solver (singular system, e.g. a contact which is not closed yet) is treated in the same way; without contact it is an error of the model and the analysis stops. After two increments with fast convergence (at most half the maximum number of iterations) the time increment is increased by the factor 1.5 up to the maximum time increment. The analysis stops with an error, if the time increment gets smaller than the minimum time increment.
+
+Defaults: minimum time increment `min(dt, 1e-5*period)` (as in Abaqus), maximum time increment = initial time increment (in Abaqus: the time period). Hence without convergence problems the increments are the same as with fixed time increments. The tolerance of `*SOLVER CONTROLS` is an absolute value of the residual: with large forces or penalties it can be below the round-off, then no increment converges and the tolerance has to be increased. `*STATIC, DIRECT`: fixed time increments, the analysis stops with an error without convergence. If the maximum number of increments `INC` is reached before the end of the time period, the step ends (warning after cutbacks: increase `INC`). `fem(..., return_all=True)` returns the reached time, the number of increments and of cutbacks.
+
+#### Several steps
+A model can consist of several steps (`*STEP ... *END STEP`), e.g. first pressing a body onto a surface and then sliding it. The rules follow Abaqus:
+
+- Boundary conditions, nodal loads and translations of rigid surfaces remain active in the following steps with their final values, until they are redefined. A redefined value is ramped from the value at the beginning of the step to the new value; with `AMPLITUDE=name` it is `a(t)*value` (step time `t`), as in Abaqus.
+- A boundary condition on a dof that was free so far starts at its current displacement.
+- `*BOUNDARY, OP=NEW` removes the boundary conditions of the previous steps (the dofs are free at the beginning of the step; boundary conditions of the model data remain). `*CLOAD, OP=NEW` ramps the loads of the previous steps down to zero.
+- Every step has its own `*STATIC` (time incrementation, cutbacks) and `INC`; `*SOLVER CONTROLS` also holds for the following steps. The body force (`*DLOAD`) acts constantly and is only allowed in the model data or the first step.
+- The state (displacements, state variables, friction history) is carried over from step to step. The time in the output is the total time, the .vtu files are numbered over all steps. `fem(..., return_all=True)` returns in `'steps'` the results at the end of every step.
+
+The steps describe the load history; they are not a staggered scheme: every increment is solved monolithically (Newton for displacements and contact together).
 
 ### Examples
 In the folder `examples` the following boundary value problems are provided:
@@ -86,6 +105,9 @@ In the folder `examples` the following boundary value problems are provided:
 | Input file | Description |
 |---|---|
 | `truss_1d.inp` | 1D truss, clamped on one side, force at the other end |
+| `truss_3d.inp` | 3D truss: tripod of `T3D2` elements with a force at the top (analytical solution in the file header) |
+| `reinforced_block_3d.inp` | combined element types: block (`C3D8`) with four reinforcement bars (`T3D2`) under tension (analytical solution in the file header) |
+| `ball_springs_3d.inp` | two blocks connected by two preloaded balls (contact angle 45 degrees), modelled as springs with a Hertz force law |
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
@@ -99,13 +121,69 @@ In the folder `examples` the following boundary value problems are provided:
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
 | `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 | `tie_contact_coupling_2d.inp` | three bodies: A and B tied (non-matching meshes), C pressed onto both by a distributing coupling (RBE3) with node-to-segment contact |
+| `contact_cutback_2d.inp` | as `contact_nts_2d.inp`, but pushed sideways: increment 3 does not converge, cutback of the time increment and increase afterwards |
 | `tie_contact_coupling_2pairs_2d.inp` | as `tie_contact_coupling_2d.inp`, but with two contact pairs (C on A, C on B): identical result |
 | `contact_friction_2d.inp` | elastic block pressed onto an elastic foundation and pushed sideways: node-to-segment contact with Coulomb friction (stick and slip) |
 | `contact_friction_3d.inp` | 3D: as `contact_friction_2d.inp`, node-to-surface contact with Coulomb friction, pushed in an oblique direction |
 | `contact_mortar_friction_3d.inp` | as `contact_friction_3d.inp`, but surface-to-surface (mortar) contact with Coulomb friction (run time about 2 minutes) |
+| `contact_press_slide_2d.inp` | as `contact_friction_2d.inp`, but in two steps: PRESS (all contact nodes stick), then SLIDE (all nodes slip, `|F_T| = mu F_N`) |
 | `bolt_pretension_3d.inp` | M10 bolt with two plates (quarter model): pretension, then operating load with locked bolt, mortar contact, comparison with VDI 2230 (run time several minutes) |
 
 Own boundary value problems can be defined in the same way.
+
+### Combining element types
+Truss elements (`T3D2`, `src_FEM/element/element_truss.py`) and hexahedrons (`C3D8`) can be used in one model, e.g. reinforcement bars or tension rods. They are connected by common nodes. Notes:
+
+- Every truss needs a `*SOLID SECTION` with its cross section area. A section may contain both element types, the area is only used for the trusses. The volume of the bars is not subtracted from the surrounding hexahedrons.
+- A truss only has axial stiffness. Displacements perpendicular to it have to be supported by other elements or boundary conditions; otherwise the calculation stops with an error message or (nearly singular system) gives a warning.
+- The stress in the .vtu file is the tensor `sigma t x t` (`t`: direction of the truss) for the trusses, its trace is the axial stress.
+- `*DLOAD` acts only on the given elements. For trusses it is a force per volume (cross section area times length); springs have no volume and carry no body force.
+
+The difficulties and the next steps for further element types are described in `docs/mixed_element_types.md`.
+
+### Springs with a Hertz force law (balls)
+A `T3D2` element with the material law `*HERTZ` is a nonlinear spring (`src_FEM/element/element_spring.py`, `src_FEM/element/hertz_material.py`), e.g. the replacement of a ball in a ball screw:
+
+```
+*ELEMENT, TYPE=T3D2, ELSET=BALLS
+101, 51, 52
+*MATERIAL, NAME=BALL
+*HERTZ
+0.002, 1.0e6
+*SOLID SECTION, ELSET=BALLS, MATERIAL=BALL
+```
+
+- Force law: `F = k (delta + delta_0)^n` for `delta + delta_0 > 0`, otherwise `F = 0` (no tension). `delta` is the approach of the two nodes and is calculated by the element. `delta_0 > 0` is a preload (oversize), `delta_0 < 0` a clearance; it acts completely from the first increment on. The exponent `n` is optional (default 1.5: Hertz, 1: linear). `k` has the unit force/length^n and contains both contacts of the ball.
+- The two nodes define the direction (contact angle), which stays constant (small displacements and rotations). Four-point contact: two crossed springs per ball.
+- The spring nodes should be connected to an area of the raceway by a distributing coupling (`*COUPLING`, `*DISTRIBUTING` with dofs 1-3); a force on a single node of the raceway gives a mesh dependent deformation.
+- Open springs get a small stiffness in the tangent only, which does not change the converged solution. Models which are only held by springs need more iterations if springs open or close (`*SOLVER CONTROLS`, e.g. 30); with too few iterations the increment is divided (cutback).
+- Output: compression, force and state (closed/open) of every spring in the terminal, `Axial_Force` in the .vtu file (tension positive, also for trusses). `Spring_Force` is the force vector on the second node of every spring (the first node gets the opposite force), e.g. for arrows in Paraview: `Cell Centers`, then `Glyph` (arrow, orientation and scale array `Spring_Force`).
+
+#### Ball in circular grooves: contact angle follows the load
+With `TYPE=GROOVE` (`src_FEM/element/element_spring_groove.py`) the two nodes are the **centres of curvature of the grooves** instead of the contact points:
+
+```
+*MATERIAL, NAME=BALL
+*HERTZ, TYPE=GROOVE
+0.0, 335000, 1.5
+0, 0, 0,  0, 0, 1,  17
+```
+
+The second line describes the groove: a point on the axis, the direction of the axis and the lead (axial distance of one turn, right-handed positive, 0 for a ring groove as in a ball bearing).
+
+| | `*HERTZ` | `*HERTZ, TYPE=GROOVE` |
+|---|---|---|
+| Nodes | contact points, distance = ball diameter `d` | centres of curvature, distance `A_0 = 2 r - d` (`r`: groove radius) |
+| Vector between the nodes | `X_2 - X_1`, constant | `a = P (X_2+u_2-X_1-u_1)`, `P = I - s x s` |
+| Direction | `t = (X_2-X_1)/L`, constant | `t = a/|a|`, depends on `u` |
+| Compression | `delta = -t . (u_2-u_1)` | `delta = |a| - A_0` |
+| Force on node 2 | `+F t` | `-F t` (the centres are pulled together, the ball is compressed) |
+| Tangent | `F' t x t` | `F' t x t + F/|a| (P - t x t)` |
+
+- `F(delta)` is identical in both models. `s` is the direction of the groove: there is no force in this direction, the ball rolls.
+- Both grooves have the same direction of force, `k` contains both contacts. Mass, friction and spin of the ball are not included.
+- The spring nodes are not on the raceway. The distributing coupling should use the nodes of the raceway around the contact point.
+- Output as above. `Axial_Force` is negative for a compressed ball, `Spring_Force` contains the current direction.
 
 ### Penalty contact
 Penalty contact, frictionless or with Coulomb friction (small strain setting, contact kinematics evaluated in the current configuration `x = X + u`) is implemented in `src_FEM/contact`. For every slave node the normal gap `g` and the outward normal `n` of the master surface are evaluated; for `g < 0` the contact force `-eps*g*n` is added to the residual and the consistent contact stiffness to the tangent matrix. The contact forces are written to the terminal and to the .vtu output (`F_contact`).
@@ -193,10 +271,10 @@ The displacements, rotations and forces/moments (load + reaction) of the referen
 | Keyword | Data lines |
 |---|---|
 | `*PRE-TENSION SECTION, NAME=name, SURFACE=surface, NODE=node\|nset` | (element surface which cuts the bolt completely; node which is not part of the mesh, `delta` is its dof 1) |
-| `*BOLT LOAD, TIGHTENING TIME=t` | name of the section, pretension force `F_V` (in the step, not an Abaqus keyword): linear ramp until `t`, then locked, independent of the load curve |
+| `*BOLT LOAD, TIGHTENING TIME=t` | name of the section, pretension force `F_V` (in the step, not an Abaqus keyword): linear ramp until `t` (time of this step), then locked, also in the following steps; independent of the load curve |
 
-Bolt force and adjustment are written to the terminal for every load step. The example is generated by `docs/generate_bolt_pretension_3d.py`.
+With several steps the bolts can be tightened in one step and the operating load applied in the next one, or the bolts are tightened one after the other. Bolts of a later step carry no axial force before. After a cutback an increment always ends at the tightening time, so that the full force is reached before locking. Bolt force and adjustment are written to the terminal for every increment. The example is generated by `docs/generate_bolt_pretension_3d.py`.
 
 ### Tests
-`python -m pytest tests` (tie constraints, couplings, bolt pretension, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface and surface-to-surface contact with friction).
+`python -m pytest tests` (tie constraints, couplings, bolt pretension, error messages, input format, all examples and a three-body test combining tie, contact and distributing coupling, several contact pairs, friction, 3D node-to-surface and surface-to-surface contact with friction, automatic incrementation, several steps incl. press-then-slide).
 

@@ -26,6 +26,9 @@
 #   2) operation  (t >  tightening time): delta is locked (like a dirichlet
 #      dof) and the bolt force F_S is the reaction at delta. It changes with
 #      the operating load, which is scaled by the load curve as usual.
+# The tightening time counts from the beginning of the step with *BOLT LOAD.
+# Before this step delta is free without force (bolt without load), after it
+# delta stays locked in all following steps.
 #
 # Input (see read_inp.py):
 #   *PRE-TENSION SECTION, NAME=name, SURFACE=surface, NODE=node
@@ -35,7 +38,10 @@
 #               'node':n,             # pre-tension node (delta: dof 1)
 #               'pairs':[[a,b],..],   # nodes of side A and side B
 #               'normal':n,           # unit normal from A to B
-#               'force':F_V,'time':t}]
+#               'force':F_V,'time':t, # tightening time (step time)
+#               'step':k,             # step with *BOLT LOAD (0: first)
+#               'start':t0}]          # total time at its beginning (None:
+#                                     # not reached yet, set in FEM.py)
 #
 # Assumptions: small strains, the normal n does not rotate, plane section
 #
@@ -118,7 +124,8 @@ def split_section(model,section,faces_of_type):
     def faces_of(s):
         return {frozenset(model.elements[e][1][ii] for ii in loc)
                 for e in side if side[e]==s
-                for loc in faces_of_type[model.elements[e][0]].values()}
+                for loc in faces_of_type.get(model.elements[e][0],
+                                             {}).values()}
     interface=faces_of('A').intersection(faces_of('B'))
     section_faces={frozenset(f) for f in facets}
     if section_faces-interface:
@@ -171,12 +178,26 @@ def pretension_dof(p,ndf):
 
 
 def is_locked(p,time):
-    return time>p['time']*(1.0+TOL)
+    # time: total time; p['start']: total time at the beginning of the step
+    # with *BOLT LOAD (None: this step has not been reached yet)
+    return p['start'] is not None and \
+        time-p['start']>p['time']*(1.0+TOL)
 
 
 def tightening_force(p,time):
-    # force at delta: linear ramp during tightening, no force if locked
-    return 0.0 if is_locked(p,time) else p['force']*time/p['time']
+    # force at delta: linear ramp during tightening, no force if locked or
+    # before the step with *BOLT LOAD
+    if p['start'] is None or is_locked(p,time):
+        return 0.0
+    return p['force']*min((time-p['start'])/p['time'],1.0)
+
+
+def next_tightening(pretensions,t0,t1):
+    # first end of tightening within the increment t0..t1 (None: no one)
+    ends=[p['start']+p['time'] for p in pretensions if p['start'] is not None
+          and t0<p['start']+p['time']*(1.0-TOL)
+          and p['start']+p['time']*(1.0+TOL)<t1]
+    return min(ends) if len(ends)>0 else None
 
 
 ###############################################################################

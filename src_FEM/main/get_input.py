@@ -11,7 +11,7 @@ from src_FEM.main.structs import *
 import sys
 import numpy as np
 
-def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
+def input_data(nmat,nel,nen,ndm,ndf,nst,nqp,nnp,
         material,material_number,connectivity,X1,
         drlt,neum,
         solveparameter,rotdofs=None):
@@ -19,6 +19,9 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     #          {(node, abaqus dof): global dof index}, see
     #          coupling_constraint.py (None: no additional dofs)
     
+    # nen,nst,nqp: number of nodes, state variables and Gauss points, lists
+    #              with one entry per element
+
     # include solveparameter
     solveParam=solve_param()
     solveParam.dt=solveparameter[0]
@@ -26,6 +29,12 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     solveParam.maxstep=solveparameter[3]
     solveParam.maxiter=solveparameter[2]
     solveParam.tol=solveparameter[4]
+    # automatic incrementation (cutback), see read_inp.py (*STATIC)
+    solveParam.dt_min=solveparameter[5] if len(solveparameter)>5 \
+        else solveParam.dt
+    solveParam.dt_max=solveparameter[6] if len(solveparameter)>6 \
+        else solveParam.dt
+    solveParam.direct=solveparameter[7] if len(solveparameter)>7 else True
 
     # filling material parameter to mat
     mat=[mat_param() for i in range(nmat)]
@@ -45,24 +54,28 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nnp,
     for e in range(nel):
         elements[e].mat=mat[material_number[e]-1]
         #
-        elements[e].cn=[0]*nen
-        for ii in range(nen):
+        nene=nen[e]
+        elements[e].nen=nene
+        elements[e].nst=nst[e]
+        elements[e].nqp=nqp[e]
+        elements[e].cn=[0]*nene
+        for ii in range(nene):
             elements[e].cn[ii]=connectivity[e][ii]
             #
-        elements[e].edof=[[0 for i in range(nen)] for j in range(ndf)]
-        for ii in range(nen):
+        elements[e].edof=[[0 for i in range(nene)] for j in range(ndf)]
+        for ii in range(nene):
             for jj in range(ndf):
                 elements[e].edof[jj][ii]=ndf*connectivity[e][ii]+jj-ndf
 
         # coordinates
-        elements[e].Xe= [[0 for i in range(nen)] for j in range(ndm)]    
-        for ii in range(nen):
+        elements[e].Xe= [[0 for i in range(nene)] for j in range(ndm)]    
+        for ii in range(nene):
             for jj in range(ndm):
                 elements[e].Xe[jj][ii]=X1[connectivity[e][ii]-1][jj]
                     #
         # initializing state variables
-        elements[e].statVar=[0 for i in range(nst)]
-        elements[e].statVar0=[0 for i in range(nst)] 
+        elements[e].statVar=[0 for i in range(nst[e])]
+        elements[e].statVar0=[0 for i in range(nst[e])] 
     
     # define vector with all dofs
     if rotdofs is None:

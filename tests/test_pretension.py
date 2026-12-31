@@ -246,6 +246,108 @@ B, %g
 
 
 ###############################################################################
+# several steps, cutback, combined element types
+###############################################################################
+def tighten_then_load(op='', nbolt=1, second='', **kw):
+    # step 1: tightening, step 2: operating load (no amplitude)
+    text = joint(nbolt=nbolt, **kw)
+    text = text.replace('*AMPLITUDE, NAME=OPERATION\n'
+                        '0., 0., 1., 0., 3., 1.\n', '')
+    i, j = text.index('*CLOAD'), text.index('*BOLT LOAD')
+    cload, bolt = text[i:j], text[j:]
+    return text[:i].replace(', 3.\n*BOUNDARY', ', 1.\n*BOUNDARY')+bolt + \
+        '*STEP\n*STATIC\n0.5, 1.\n'+op+second+cload+'*END STEP\n'
+
+
+@pytest.mark.parametrize('op', ['', '*BOUNDARY, OP=NEW\nBOTTOM, 1, 3\n'])
+def test_two_steps(tmp_path, op):
+    # same result as one step with amplitude; the set of boundary conditions
+    # can be changed while the section is locked
+    res = run(tmp_path, tighten_then_load(op))
+    assert [h[0]['locked'] for h in res['pretension']] == [False, True, True]
+    assert [h[0]['time'] for h in res['pretension']] == [1.0, 1.5, 2.0]
+    assert [h[0]['force'] for h in res['pretension']] == \
+        pytest.approx([F_V, F_V+0.5*PHI*F_A, F_V+PHI*F_A], rel=1e-8)
+    one = run(tmp_path, joint())
+    assert np.allclose(res['u'], one['u'], rtol=0, atol=1e-10)
+    assert [s['pretension'][0]['force'] for s in res['steps']] == \
+        pytest.approx([F_V, F_V+PHI*F_A], rel=1e-8)
+
+
+def test_changed_supports_with_locked_bolt(tmp_path):
+    # step 2 without load: dofs of the supports are removed, the locked
+    # section must stay locked (constraints are built up again)
+    text = tighten_then_load('*BOUNDARY, OP=NEW\nBOTTOM, 3\n1, 1, 2\n'
+                             '2, 2\n21, 1, 2\n22, 2\n')
+    res = run(tmp_path, text)
+    h = res['pretension'][-1][0]
+    assert h['locked']
+    assert h['adjustment'] == pytest.approx(F_V*(1/K_S+1/K_P), rel=1e-8)
+    assert h['force'] == pytest.approx(F_V+PHI*F_A, rel=1e-8)
+
+
+def test_bolts_tightened_in_different_steps(tmp_path):
+    # bolt 1 without force in step 1, bolt 0 is unloaded in step 2
+    text = tighten_then_load(
+        nbolt=2, second='*BOLT LOAD, TIGHTENING TIME=1\nBOLT1, %g\n' % F_V)
+    text = text[:text.rindex('*CLOAD')]+'*END STEP\n'
+    res = run(tmp_path, text)
+    (b0, b1) = res['pretension'][0]
+    assert b0['force'] == pytest.approx(F_V, rel=1e-8)
+    assert b1['force'] == 0.0 and not b1['locked']
+    (b0, b1) = res['pretension'][-1]
+    assert b0['locked'] and not b1['locked']
+    assert b1['force'] == pytest.approx(F_V, rel=1e-8)
+    assert b0['force'] == pytest.approx(F_V*(1-PHI), rel=1e-8)
+
+
+def test_cutback_ends_at_tightening_time(tmp_path, monkeypatch):
+    # two artificial cutbacks at the beginning: the increments are 0.25,
+    # 0.25, 0.375, 0.125 (instead of 0.375: tightening time), ...
+    import FEM
+    calls = []
+
+    def solve(*args):
+        (rsn, u) = original(*args)
+        calls.append(1)
+        return (np.nan if len(calls) <= 2 else rsn), u
+    original = FEM.solve
+    monkeypatch.setattr(FEM, 'solve', solve)
+    res = run(tmp_path, joint())
+    assert res['cutbacks'] == 2
+    h = [r[0] for r in res['pretension']]
+    assert [r['time'] for r in h[:4]] == pytest.approx([.25, .5, .875, 1.])
+    assert [r['locked'] for r in h[:5]] == [False]*4+[True]
+    assert h[3]['force'] == pytest.approx(F_V, rel=1e-8)
+    assert h[-1]['time'] == 3.0
+    assert h[-1]['force'] == pytest.approx(F_V+PHI*F_A, rel=1e-8)
+
+
+def test_with_truss_elements(tmp_path):
+    # a bar parallel to the clamped parts: larger stiffness of the parts
+    text = joint()
+    text = text.replace('*SURFACE, NAME=TOP', '*ELEMENT, TYPE=T3D2, '
+                        'ELSET=BAR\n99, 21, 37\n*SURFACE, NAME=TOP')
+    text = text.replace('*AMPLITUDE', '*SOLID SECTION, ELSET=BAR, '
+                        'MATERIAL=MAT\n0.5\n*AMPLITUDE')
+    res = run(tmp_path, text)
+    k_p = E*(A_P+0.5)/L
+    h = res['pretension']
+    assert h[0][0]['adjustment'] == pytest.approx(F_V*(1/K_S+1/k_p), rel=1e-8)
+    assert h[-1][0]['force'] == pytest.approx(F_V+K_S/(K_S+k_p)*F_A, rel=1e-8)
+
+
+def test_truss_at_section_node(tmp_path):
+    # bar attached to a node of the section (side B by its position)
+    text = joint().replace('*SURFACE, NAME=TOP', '*ELEMENT, TYPE=T3D2, '
+                           'ELSET=BAR\n99, 9, 17\n*SURFACE, NAME=TOP')
+    text = text.replace('*AMPLITUDE', '*SOLID SECTION, ELSET=BAR, '
+                        'MATERIAL=MAT\n1e-9\n*AMPLITUDE')
+    h = run(tmp_path, text)['pretension'][-1][0]
+    assert h['force'] == pytest.approx(F_V+PHI*F_A, rel=1e-6)
+
+
+###############################################################################
 # bolt, two plates and mortar contact: coarse mesh of the 3d example
 ###############################################################################
 def test_bolted_joint_with_contact(tmp_path, monkeypatch):
@@ -288,6 +390,7 @@ def test_bolted_joint_with_contact(tmp_path, monkeypatch):
     (dict(loads='*BOLT LOAD\nBOLT0, 1'), 'TIGHTENING TIME'),
     (dict(loads='*BOLT LOAD, TIGHTENING TIME=1\nX, 1'), 'not defined'),
     (dict(force=-1.0), '>= 0'),
+    (dict(extra='*BOLT LOAD, TIGHTENING TIME=1\nBOLT0, 1'), 'STEP'),
 ])
 def test_input_errors(tmp_path, kwargs, match):
     fn = write(tmp_path, joint(**kwargs))
@@ -296,6 +399,13 @@ def test_input_errors(tmp_path, kwargs, match):
         return
     with pytest.raises(InputError, match=match):
         read_inp(fn)
+
+
+def test_load_at_pretension_node_in_second_step(tmp_path):
+    text = tighten_then_load()+'*STEP\n*STATIC\n1, 1\n*CLOAD\n9000, 1, 1\n' \
+        '*END STEP\n'
+    with pytest.raises(InputError, match='BOLT LOAD'):
+        read_inp(write(tmp_path, text))
 
 
 def test_incomplete_section(tmp_path):

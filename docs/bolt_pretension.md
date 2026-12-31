@@ -32,9 +32,9 @@ The original section nodes stay on side B. Boundary conditions at section nodes 
 
 * `SURFACE`: element surface with the faces on one side of the cut. It has to be plane and has to cut the bolt completely (both is checked).
 * `NODE`: a node which is not part of the mesh. Its dof 1 is `delta`, dofs 2 and 3 are fixed automatically.
-* The preload is independent of the load curve. For a load sequence the amplitude of the operating load has to be zero until the tightening time, e.g. `0., 0., 1., 0., 2., 1.`
-* The tightening time has to be a multiple of the time increment. Several bolts can have different tightening times.
-* `*BOLT LOAD` is not an Abaqus keyword (Abaqus uses several steps with `*CLOAD` and `*BOUNDARY, FIXED`; only one step is available here).
+* The preload is independent of the load curve. With one step the amplitude of the operating load has to be zero until the tightening time, e.g. `0., 0., 1., 0., 2., 1.` Without amplitude: tightening with `*BOLT LOAD` in the first step and `*CLOAD` in the second step.
+* The tightening time has to be a multiple of the time increment. It is the time of the step with `*BOLT LOAD`, the bolt stays locked in the following steps. Several bolts can have different tightening times or be tightened in different steps.
+* `*BOLT LOAD` is not an Abaqus keyword (Abaqus uses several steps with `*CLOAD` and `*BOUNDARY, FIXED`).
 
 ## 3. Example: M10 through bolt with two aluminium plates
 

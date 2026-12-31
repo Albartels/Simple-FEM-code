@@ -61,6 +61,8 @@
 
 import numpy as np
 
+from src_FEM.main.sparse_matrix import add_to_matrix
+
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
@@ -301,11 +303,10 @@ def mortar_rows(pairs,sfaces,mfaces,node):
 
 def old_rows(contact,j,x_n):
     # D, M rows of slave node j at the beginning of the increment (new
-    # contact during the increment); cached for the increment
-    key=getattr(contact,'lambda_n',None)
-    if getattr(contact,'rows_key',None)!=key:
+    # contact during the increment); cached for the increment, the cache is
+    # cleared in friction_commit
+    if not hasattr(contact,'rows_cache'):
         contact.rows_cache={}
-        contact.rows_key=key
     if j not in contact.rows_cache:
         sfaces=contact.slave_faces
         mfaces=contact.master_segments
@@ -516,7 +517,7 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         for nn in loc:
             gd[li(nn)]=dofs(nn)
         fcont[gd]+=f
-        K[np.ix_(gd,gd)]+=Kj
+        add_to_matrix(K,gd,Kj)
         if mu>0.0 and limit is not None:
             contact.limiter.append((list(gd),)+limit)
 
