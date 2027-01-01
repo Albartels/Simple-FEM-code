@@ -341,3 +341,22 @@ def test_slave_node_is_master_node():
             assert sum(coeffs) == pytest.approx(1.0)
             assert np.array(coeffs) @ X[m, 0] == pytest.approx(
                 X[sdof//2, 0])
+
+
+# ------------------------------------------------- several ties, full model
+
+@pytest.mark.parametrize('blocks', [2, 1])
+def test_example_two_ties(tmp_path, blocks):
+    # two *TIE blocks or one block with two data lines: same result
+    text = open(os.path.join(ROOT, 'examples', 'two_ties_3d.inp')).read()
+    if blocks == 1:
+        second = '*TIE, NAME=UPPER_TIE, TYPE=SURFACE TO SURFACE, ADJUST=YES\n'
+        assert second in text
+        text = text.replace(second, '')
+    fn = tmp_path/'model.inp'
+    fn.write_text(text)
+    res = fem(str(fn), str(tmp_path), return_all=True)
+    assert check_tension(res)
+    # without one of the ties the upper blocks would not be connected
+    X = res['X1']
+    assert res['freac'][2:3*len(X):3].sum() == pytest.approx(-P)
