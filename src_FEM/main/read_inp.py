@@ -121,8 +121,7 @@
 #                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
 #                                        S3=n2-n4-n3, S4=n3-n4-n1,
 #                                        C3D10: with the mid-side nodes;
-#                                        C3D4, C3D10 only for couplings and
-#                                        pre-tension sections)
+#                                        C3D4, C3D10 not for contact)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -224,8 +223,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
-# tetrahedra: their (triangular) faces are not available yet for ties and
-# contact, see check_faces()
+# tetrahedra: their (triangular) faces are not available yet for contact,
+# see check_faces()
 TET_TYPES=['C3D4','C3D10']
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
@@ -1167,7 +1166,8 @@ def check_conforming(model):
         print('Warning: C3D10 elements share %i nodes with C3D8 or C3D4 '
               'elements: the quadratic and linear displacements do not fit '
               'together between the common nodes (gaps, wrong stresses at '
-              'the interface)\n' %len(common))
+              'the interface). Separate nodes and a *TIE are recommended\n'
+              %len(common))
 
 
 def read_pretensions(model):
@@ -1391,8 +1391,8 @@ def check_faces(model,name,tet=False):
         etype=model.elements[e][0]
         if etype in TET_TYPES and not tet:
             bs.error('surface %s: the faces of tetrahedra (element %i, %s) '
-                     'are not available yet for ties and contact (possible: '
-                     'surface with TYPE=NODE as slave surface)'
+                     'are not available yet for contact (possible: surface '
+                     'with TYPE=NODE as slave surface)'
                      %(name,e,etype),ls)
         if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
             bs.error('face %s of element type %s not supported'
@@ -1431,7 +1431,7 @@ def read_ties(model,node_id,ndm):
         postol=None if postol is None else to_float(b,postol,l)
 
         if slave in model.element_surfaces:
-            slave_ent=surface_facets(model,slave,node_id,b,l)
+            slave_ent=surface_facets(model,slave,node_id,b,l,tet=True)
         elif slave in model.node_surfaces:
             # node based slave surface: always node-to-surface
             slave_ent=[node_id[n] for n in model.node_surfaces[slave]]
@@ -1442,7 +1442,8 @@ def read_ties(model,node_id,ndm):
         ties.append({'name':name,
                      'type':'line' if ndm==2 else 'surface',
                      'formulation':formulation,
-                     'master':surface_facets(model,master,node_id,b,l),
+                     'master':surface_facets(model,master,node_id,b,l,
+                                             tet=True),
                      'slave':slave_ent,
                      'position_tolerance':postol,
                      'adjust':adjust=='YES',

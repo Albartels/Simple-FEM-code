@@ -448,7 +448,7 @@ path, not the solution:
 
 \begin{itemize}
 \item \textbf{node-to-surface:} every slave node is projected onto the master
-  line or surface (line: closed form; bilinear quadrilateral: Newton
+  line or surface (line and plane triangle: closed form; bilinear quadrilateral: Newton
   iteration for $\min\tfrac12\norm{\ve x(\xi,\eta)-\ve p}^2$):
   \begin{equation}
     \ve u_s=\sum_a N_a(\xi_p)\,\ve u_a.
@@ -461,9 +461,10 @@ path, not the solution:
     \ve C=\ve D^{-1}\ve M.
   \end{equation}
   The integration is segment-based over the overlap of slave and master
-  facets (3D: Sutherland--Hodgman clipping of the quadrilaterals in the
+  facets (3D: Sutherland--Hodgman clipping of the quadrilaterals or triangles in the
   auxiliary plane of the slave facet, triangulation, 7-point rule). Hence the
-  formulation passes the patch test also for non-matching meshes.
+  formulation passes the patch test also for non-matching meshes, also with
+  different faces: C3D8 (4 nodes), C3D4 (3 nodes), C3D10 (6 nodes, straight edges).
 \end{itemize}
 \code{ADJUST=YES} moves the slave nodes onto the master surface; nodes outside
 the position tolerance (default 5\,\% of the facet size) are not tied.

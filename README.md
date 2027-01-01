@@ -121,6 +121,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_mortar_3d.inp` | as `contact_nts_3d.inp`, but surface-to-surface (mortar) contact |
 | `tie_2d.inp` | line tie (2D): two non-matching meshes coupled by a tie constraint, patch test |
 | `tie_3d.inp` | surface tie (3D): two non-matching hexahedral meshes coupled by a tie constraint, patch test |
+| `tie_tet10_3d.inp` | surface tie (3D) between hexahedra (`C3D8`) and quadratic tetrahedra (`C3D10`), load by a distributing coupling, patch test |
 | `coupling_2d.inp` | cantilever clamped by a kinematic coupling (RBE2) and loaded by a distributing coupling (RBE3) with force and moment |
 | `coupling_3d.inp` | beam with a rigid end plate (RBE2, prescribed twist) and a load introduced by an offset bracket (RBE3) |
 | `tie_contact_coupling_2d.inp` | three bodies: A and B tied (non-matching meshes), C pressed onto both by a distributing coupling (RBE3) with node-to-segment contact |
@@ -139,9 +140,9 @@ Own boundary value problems can be defined in the same way.
 
 - `C3D4` has constant strain and is much too stiff in bending and for a Poisson's ratio close to 0.5. `C3D10` is recommended (see `beam_tet10_3d.inp`).
 - `C3D10` with a body force: the corner nodes get -1/20 and the mid-side nodes 1/5 of the element load. This is correct.
-- `C3D4` and `C3D8` can be connected by common nodes. `C3D10` does not fit to linear elements (`C3D8`, `C3D4`): with common nodes there are gaps between the nodes, a warning is printed.
-- Element faces: `S1`=n1-n2-n3, `S2`=n1-n4-n2, `S3`=n2-n4-n3, `S4`=n3-n4-n1 (as in Abaqus, `C3D10` with the mid-side nodes). They can be used for couplings and pre-tension sections. In a distributing coupling the weights of `C3D10` faces are those of a constant pressure: corner nodes 0, mid-side nodes 1/3 of the face area.
-- The faces are not available yet for ties and contact (error message). Node surfaces (`TYPE=NODE`) are possible as slave surface. With `C3D10` the contact pressure is then not uniform, because every node has the same penalty.
+- `C3D4` and `C3D8` can be connected by common nodes. `C3D10` does not fit to linear elements (`C3D8`, `C3D4`): with common nodes there are gaps between the nodes, a warning is printed. Use separate nodes and a tie (see `tie_tet10_3d.inp`).
+- Element faces: `S1`=n1-n2-n3, `S2`=n1-n4-n2, `S3`=n2-n4-n3, `S4`=n3-n4-n1 (as in Abaqus, `C3D10` with the mid-side nodes). They can be used for ties, couplings and pre-tension sections. In a distributing coupling the weights of `C3D10` faces are those of a constant pressure: corner nodes 0, mid-side nodes 1/3 of the face area.
+- The faces are not available yet for contact (error message). Node surfaces (`TYPE=NODE`) are possible as slave surface. With `C3D10` the contact pressure is then not uniform, because every node has the same penalty.
 - `tet_mesh()` in `src_FEM/main/structured_mesh.py` splits a structured mesh of hexahedra into tetrahedra.
 
 ### Combining element types
@@ -249,11 +250,13 @@ Input:
 
 | Keyword | Data lines |
 |---|---|
-| `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face (master and slave surface; CPE4: `S1`..`S4`, C3D8: `S1`=n1-n2-n3-n4, `S2`=n5-n8-n7-n6, `S3`=n1-n5-n6-n2, `S4`=n2-n6-n7-n3, `S5`=n3-n7-n8-n4, `S6`=n4-n8-n5-n1) |
+| `*SURFACE, NAME=name, TYPE=ELEMENT` | element / element set, face (master and slave surface; CPE4: `S1`..`S4`, C3D8: `S1`=n1-n2-n3-n4, `S2`=n5-n8-n7-n6, `S3`=n1-n5-n6-n2, `S4`=n2-n6-n7-n3, `S5`=n3-n7-n8-n4, `S6`=n4-n8-n5-n1, C3D4 and C3D10: `S1`..`S4`, see *Tetrahedra*) |
 | `*SURFACE, NAME=name, TYPE=NODE` | nodes / node sets (slave surface, always node-to-surface) |
 | `*TIE, NAME=name [, TYPE=SURFACE TO SURFACE \| NODE TO SURFACE] [, ADJUST=YES \| NO] [, POSITION TOLERANCE=x]` | slave surface, master surface |
 
 In 2D the master is a line (element edges), in 3D a surface (element faces). As in Abaqus, `ADJUST=YES` (default) moves the slave nodes onto the master surface, slave nodes farther away than the position tolerance (default: 5% of the typical master facet size) are not tied, and the coarser mesh should be chosen as master. Slave dofs with a Dirichlet condition are removed from the tie (overconstraint), chained ties are resolved. The constraint forces are written to the terminal and to the .vtu output (`F_constraint`). A line tie in 3D (e.g. along an edge) is available via the Python interface (`type='line'`).
+
+Hexahedra and tetrahedra: the faces of `C3D8` (4 nodes), `C3D4` (3 nodes) and `C3D10` (6 nodes) can be combined, on both sides and also within one surface. Faces of `C3D10` have to be plane with straight edges (otherwise error message). If slave and master surface overlap only in a very narrow strip at the edge of the master, the coupling coefficients can be wrong; then a warning is printed.
 
 ### Couplings: kinematic (RBE2) and distributing (RBE3)
 A reference node (RP) is coupled to the nodes of a surface, comparable to `*COUPLING` in Abaqus (`src_FEM/main/coupling_constraint.py`). The couplings are linear constraints `u_s = C u_m` as well and are eliminated together with the ties. The reference node gets additional rotational dofs (2D: dof 6, 3D: dofs 4-6), which are appended to the global dof vector; only the rotational dofs selected in the coupling are created. They can be used in `*BOUNDARY` (prescribed rotation) and `*CLOAD` (moment).

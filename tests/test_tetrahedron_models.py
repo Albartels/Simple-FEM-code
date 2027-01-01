@@ -207,7 +207,6 @@ SURF = '*SURFACE, NAME=S, TYPE=ELEMENT\nT1, S1\n' \
 
 @pytest.mark.parametrize('nen', [4, 10])
 @pytest.mark.parametrize('text', [
-    '*TIE, NAME=T\nN, S\n',
     '*CONTACT PAIR, PENALTY=1e3\nN, S\n',
     '*CONTACT PAIR, PENALTY=1e3, TYPE=SURFACE TO SURFACE\nS, S\n'])
 def test_faces_not_available(tmp_path, nen, text):

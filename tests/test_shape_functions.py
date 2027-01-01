@@ -93,8 +93,8 @@ def test_integration(ndm, nen, nqp):
 
 
 def test_undefined_element():
-    with pytest.raises(SystemExit, match='ndm=2, nen=3'):
-        shape_function(2, 3, [0.0, 0.0])
+    with pytest.raises(SystemExit, match='ndm=2, nen=5'):
+        shape_function(2, 5, [0.0, 0.0])
 
 
 @pytest.mark.parametrize('ndm,nen', [(2, 4), (3, 8)])

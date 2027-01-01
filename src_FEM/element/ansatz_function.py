@@ -104,27 +104,29 @@ CORNERS={
 # (constant, the other second derivatives are zero)
 D2N_QUAD=0.25*CORNERS[2,4][:,0]*CORNERS[2,4][:,1]
 
-# tetrahedron: local coordinates xi_i>=0, sum xi_i<=1, volume coordinates
-#   L_1 = 1-xi_1-xi_2-xi_3,  L_2 = xi_1,  L_3 = xi_2,  L_4 = xi_3
-# derivatives dL_a/dxi_i
-TET_DL=np.array([[-1.0,-1.0,-1.0],[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]])
+# tetrahedron and triangle (faces of the tetrahedron): local coordinates
+# xi_i>=0, sum xi_i<=1, volume or area coordinates
+#   L_1 = 1-sum xi_i,  L_2 = xi_1,  L_3 = xi_2  (,  L_4 = xi_3)
 
 # corner nodes of the edges with the mid-side nodes 5-10 (order as in Abaqus
 # and vtk: 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4), starting at 0
 TET_EDGES=np.array([[0,1],[1,2],[2,0],[0,3],[1,3],[2,3]])
+# triangle with mid-side nodes 4=1-2, 5=2-3, 6=3-1
+TRI_EDGES=TET_EDGES[:3]
 
 
-def shape_function_tet(nen,xi):
-    # tetrahedron with 4 nodes (linear) or 10 nodes (quadratic), input and
-    # output see shape_function()
-    #   4 nodes:  N_a = L_a
-    #   10 nodes: N_a = L_a (2 L_a - 1)   corner nodes
-    #             N_m = 4 L_a L_b         mid-side node of the edge a-b
+def shape_function_simplex(ndm,nen,xi):
+    # tetrahedron with 4 nodes (linear) or 10 nodes (quadratic), triangle
+    # with 3 or 6 nodes, input and output see shape_function()
+    #   linear:    N_a = L_a
+    #   quadratic: N_a = L_a (2 L_a - 1)   corner nodes
+    #              N_m = 4 L_a L_b         mid-side node of the edge a-b
     L=np.concatenate([1.0-xi.sum(axis=-1,keepdims=True),xi],axis=-1)
-    dL=TET_DL*np.ones_like(L)[...,None]
-    if nen==4:
+    # derivatives dL_a/dxi_i
+    dL=np.vstack([-np.ones(ndm),np.eye(ndm)])*np.ones_like(L)[...,None]
+    if nen==ndm+1:
         return (L,dL)
-    a,b=TET_EDGES.T
+    a,b=(TET_EDGES if ndm==3 else TRI_EDGES).T
     shp=np.concatenate([L*(2.0*L-1.0),4.0*L[...,a]*L[...,b]],axis=-1)
     dshp=np.concatenate([(4.0*L-1.0)[...,None]*dL,
                          4.0*(L[...,a,None]*dL[...,b,:]
@@ -137,14 +139,14 @@ def shape_function(ndm,nen,xi):
     # several points; the only definition for elements, contact and tie
     #   line, quadrilateral, hexahedron:
     #   N_a = prod_i 1/2 (1 + xi_ai xi_i)     (xi_a: corner a)
-    #   tetrahedron: see shape_function_tet()
+    #   tetrahedron, triangle: see shape_function_simplex()
     # input:  xi   (...,ndm)      local coordinates, real or complex
     #                             (complex step derivatives)
     # output: shp  (...,nen)      N_a
     #         dshp (...,nen,ndm)  dN_a/dxi_i
     # e.g. Gauss points q (nqp,ndm) -->> shp[q,a], dshp[q,a,i]
-    if (ndm,nen) in [(3,4),(3,10)]:
-        return shape_function_tet(nen,np.asarray(xi))
+    if (ndm,nen) in [(3,4),(3,10),(2,3),(2,6)]:
+        return shape_function_simplex(ndm,nen,np.asarray(xi))
     if (ndm,nen) not in CORNERS:
         sys.exit('Error: no shape functions for ndm=%i, nen=%i' %(ndm,nen))
     c=CORNERS[ndm,nen]
