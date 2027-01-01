@@ -241,6 +241,9 @@ def coupling_node_to_surface(X1, ndm, master, slave_nodes, project, postol,
 # Nodes f of the slave faces which are not tied here (slave nodes of another
 # tie or nodes of the master surface) keep their own displacement:
 #   D_ss u_s = M u_m - D_sf u_f
+# They have no equation (weight function) of their own here. Their weight is
+# distributed to the tied neighbours (equal parts), W_s = N_s + sum_f c_fs N_f:
+# the sum of the weights is 1 and a constant traction is transferred exactly.
 # Integration over the overlap of slave and master segments/faces
 # (segment-based integration), therefore constant stresses are transferred
 # exactly across non-matching meshes (patch test).
@@ -328,15 +331,13 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
 
     snodes = list(slave_nodes)
     mnodes = sorted({n for m in master for n in m})
-    sidx = {s: ii for ii, s in enumerate(snodes)}
     midx = {m: ii for ii, m in enumerate(mnodes)}
-    # fixed nodes: additional columns of M (if not already master nodes)
-    fixed = {n for f in slave_ent for n in f}-set(snodes)
-    for n in sorted(fixed-set(mnodes)):
-        midx[n] = len(mnodes)
-        mnodes.append(n)
-    D = np.zeros((len(snodes), len(snodes)))
-    M = np.zeros((len(snodes), len(mnodes)))
+    # all nodes of the slave faces: first the tied, then the fixed nodes
+    fixed = sorted({n for f in slave_ent for n in f}-set(snodes))
+    ns = len(snodes)
+    aidx = {n: ii for ii, n in enumerate(snodes+fixed)}
+    D = np.zeros((len(aidx), len(aidx)))
+    M = np.zeros((len(aidx), len(mnodes)))
 
     for se in slave_ent:
         Xs = X1[se-1, :ndm]
@@ -349,16 +350,27 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
             if res is None:
                 continue
             De, Me = res
-            for a, sa in enumerate(se):
-                if sa not in sidx:
-                    continue
-                for b, sb in enumerate(se):
-                    if sb in sidx:
-                        D[sidx[sa], sidx[sb]] += De[a, b]
-                    else:
-                        M[sidx[sa], midx[sb]] -= De[a, b]
-                for k, mk in enumerate(me):
-                    M[sidx[sa], midx[mk]] += Me[a, k]
+            sa = [aidx[n] for n in se]
+            D[np.ix_(sa, sa)] += De
+            M[np.ix_(sa, [midx[n] for n in me])] += Me
+
+    # fixed nodes: weight to the tied neighbours (with overlap), columns of D
+    # to the right-hand side (additional master nodes)
+    if len(fixed) > 0:
+        overlap = np.diag(D) > 1.0e-10*np.max(np.abs(np.diag(D)))
+        for n in fixed:
+            nb = sorted({aidx[k] for f in slave_ent if n in f for k in f
+                         if aidx[k] < ns and overlap[aidx[k]]})
+            if len(nb) > 0:
+                D[nb] += D[aidx[n]]/len(nb)
+                M[nb] += M[aidx[n]]/len(nb)
+        M = np.hstack([M, np.zeros((len(aidx), len(fixed)))])
+        for k, n in enumerate(fixed):
+            # (master nodes have a column already, the new one remains zero)
+            M[:, midx.get(n, len(mnodes)+k)] -= D[:, ns+k]
+        mnodes = mnodes+fixed
+    D = D[:ns, :ns]
+    M = M[:ns]
 
     # slave nodes without overlap to the master are not tied
     dmax = np.max(np.abs(np.diag(D))) if len(snodes) > 0 else 0.0

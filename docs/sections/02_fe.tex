@@ -469,6 +469,10 @@ path, not the solution:
   tie, nodes of the master surface) keep their displacement and get their part of
   $\ve D$ on the right-hand side:
   $\ve D_{ss}\ve u_s=\ve M\ve u_m-\ve D_{sf}\ve u_f$.
+  Their weight functions are distributed to the tied neighbours in equal parts,
+  $W_s=N_s+\sum_f c_{fs}N_f$ with $\sum_s c_{fs}=1$ ($W_s$ replaces $N_i^s$ in
+  $\ve D$, $\ve M$). The sum of the weights remains 1, and the patch test is passed
+  in this case as well.
 \end{itemize}
 \code{ADJUST=YES} moves the slave nodes onto the master surface; nodes outside
 the position tolerance (default 5\,\% of the facet size) are not tied.

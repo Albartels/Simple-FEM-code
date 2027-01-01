@@ -360,3 +360,54 @@ def test_example_two_ties(tmp_path, blocks):
     # without one of the ties the upper blocks would not be connected
     X = res['X1']
     assert res['freac'][2:3*len(X):3].sum() == pytest.approx(-P)
+
+
+@pytest.mark.parametrize('n', [(4, 3, 1), (2, 1, 1), (6, 2, 1)])
+@pytest.mark.parametrize('upper', ALL)
+def test_common_slave_nodes_full_model(tmp_path, capsys, upper, n):
+    # one upper block [0,2] tied to two separate lower blocks [0,1], [1,2]:
+    # the slave nodes at x=1 belong to both ties, homogeneous tension:
+    # exact displacements and stresses
+    M = [(upper, *mesh(upper, 1, 2, n, 0, 2)),
+         ('C3D8', *mesh('C3D8', 0, 1, (3, 2, 1), 0, 1)),
+         ('C3D8', *mesh('C3D8', 0, 1, (3, 2, 1), 1, 2))]
+    nodes, els, surf, off = '*NODE\n', '', '', 0
+    fixed = ''
+    for b, (etype, X, c) in enumerate(M):
+        nodes += ''.join('%i, %.16g, %.16g, %.16g\n' % (i+1+off, *x)
+                         for i, x in enumerate(X))
+        els += '*ELEMENT, TYPE=%s, ELSET=ALL\n' % etype + ''.join(
+            '%i, %s\n' % (1000*b+e+1, ', '.join(str(m+off) for m in k))
+            for e, k in enumerate(c))
+        fs = [(1000*b+e+1, s, np.mean(X[np.array(f)-1, 0]))
+              for e, s, f in faces(X, c, etype, 1)]
+        if b == 0:
+            sides = [('S1', 0, 1), ('S2', 1, 2)]
+            top = faces(X, c, etype, 2)
+            surf += '*SURFACE, NAME=TOP, TYPE=ELEMENT\n' + ''.join(
+                '%i, %s\n' % (e+1, s) for e, s, _ in top)
+        else:
+            sides = [('M%i' % b, 0, 2)]
+            fixed += ''.join('%i, 3, 3\n' % (i+1+off)
+                             for i, x in enumerate(X) if x[2] < 1e-9)
+            for p, d in [([0, 0, 0], '1, 2'), ([1, 0, 0], '2, 2')]:
+                if b == 1:
+                    i = np.argmin(np.linalg.norm(X-p, axis=1))
+                    fixed += '%i, %s\n' % (i+1+off, d)
+        for name, a, z in sides:
+            surf += '*SURFACE, NAME=%s, TYPE=ELEMENT\n' % name + ''.join(
+                '%i, %s\n' % (e, s) for e, s, x in fs if a < x < z)
+        off += len(X)
+    text = nodes+'9000, 1., 0.5, 2.\n'+els+surf
+    text += '*TIE, NAME=T1\nS1, M1\n*TIE, NAME=T2\nS2, M2\n' \
+            '*COUPLING, CONSTRAINT NAME=C, REF NODE=9000, SURFACE=TOP\n' \
+            '*DISTRIBUTING\n*MATERIAL, NAME=M\n*ELASTIC\n%g, %g\n' \
+            '*SOLID SECTION, ELSET=ALL, MATERIAL=M, FORMULATION=VOIGT\n' \
+            '*STEP\n*STATIC\n1., 1.\n*BOUNDARY\n' % (E, NU)
+    text += fixed+'*CLOAD\n9000, 3, %g\n*END STEP\n' % (2*P)
+    fn = tmp_path/'model.inp'
+    fn.write_text(text)
+    res = fem(str(fn), str(tmp_path), return_all=True)
+    out = capsys.readouterr().out
+    assert 'already a slave node' in out and 'wrong coupling' not in out
+    assert check_tension(res, atol=1e-9)
