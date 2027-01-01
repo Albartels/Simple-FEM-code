@@ -186,9 +186,9 @@ def input_contact(ndm,nnp,contactparameter,friction=None):
         contact.master_segments=[[int(nn) for nn in seg]
                                  for seg in contactparameter[3]]
         for seg in contact.master_segments:
-            if len(seg)!=(2 if ndm==2 else 4):
-                sys.exit('Error: master segments need %i nodes in %id'
-                         %(2 if ndm==2 else 4,ndm))
+            if len(seg) not in ([2] if ndm==2 else [3,4]):
+                sys.exit('Error: master segments need %s nodes in %id'
+                         %('2' if ndm==2 else '3 or 4',ndm))
             for nn in seg:
                 if nn<1 or nn>nnp:
                     sys.exit('Error: master node %i does not exist' %nn)

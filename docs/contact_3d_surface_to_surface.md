@@ -494,6 +494,13 @@ Stage 1: NTS 3D, frictionless (penalty) — **implemented**
   against FD (warped facet), 2D limit = `nts_element`, homogeneous solution for conforming meshes,
   equilibrium and quadratic convergence for non-conforming meshes, face orientation, example
   `examples/contact_nts_3d.inp`.
+- Triangular master faces (C3D4, C3D10) — **implemented**: same formulas with the linear shape
+  functions of the triangle ($\xi^1,\xi^2\ge0$, $\xi^1+\xi^2\le1$, $h_{\alpha\beta}=0$, tangent 12×12). A C3D10
+  face is divided into 4 plane triangles (`linear_triangles`); the slave node then also acts on
+  the mid-side nodes. Neighbouring triangles have different normals: a slave node close to their
+  common edge can jump between them in every Newton iteration. It therefore stays on the triangle
+  of the last iteration as long as its projection is inside of the triangle enlarged by 2 %
+  (`keep_triangle`). Tests: `tests/test_tetrahedron_contact.py`, example `examples/contact_tet10_3d.inp`.
 
 Stage 2: mortar contact 3D (penalty, frictionless) = the actual surface-to-surface contact — **implemented**
 - `src_FEM/contact/penalty_contact_mortar3d.py`, input

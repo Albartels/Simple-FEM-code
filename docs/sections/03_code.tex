@@ -107,7 +107,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:210-217}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:213-220}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:65-68}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:86-105}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:32-95}\\
@@ -163,16 +163,16 @@ Projection onto line / quadrilateral (Newton) / triangle & \ref{sec:elim} & \pos
 Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:162-173}\\
 Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:182}\\
 node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:215}\\
-Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:245}\\
-Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:271}\\
-Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,363) & \ref{sec:elim} & \pos{main/tie_constraint.py:316-381}\\
-Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:387}\\
-Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:514-561}\\
-Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:575-583}\\
-$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:590-604}\\
-Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:612}\\
-$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:622}\\
-Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:632}\\
+Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:248}\\
+Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:274}\\
+Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,373) & \ref{sec:elim} & \pos{main/tie_constraint.py:319-390}\\
+Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:396}\\
+Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:523-570}\\
+Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:584-592}\\
+$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:599-613}\\
+Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:621}\\
+$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:631}\\
+Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:641}\\
 Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:80}\\
 Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:90}\\
 Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:129}, \pos{:150}\\
@@ -202,7 +202,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   \code{master\_segments}), friction (\code{mu}, \code{eps\_T}, \code{hist},
   \code{hist\_trial}, \code{slipdir}, \code{lambda\_n}) and output (\code{gap},
   \code{nactive}, \code{state}, \code{tforce}, \code{fcont}).
-\item \code{tie} (\pos{tie_constraint.py:590}): \code{T}, \code{TF}, \code{Ts},
+\item \code{tie} (\pos{tie_constraint.py:599}): \code{T}, \code{TF}, \code{Ts},
   \code{slaveDofs}, \code{indepDofs}, \code{freeIndepDofs}, \code{tieDofs}.
 \end{itemize}
 
@@ -216,7 +216,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:49-95}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:210}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:213}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
   done in \pos{FEM.py:444-445}.

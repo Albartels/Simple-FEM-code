@@ -465,6 +465,10 @@ path, not the solution:
   auxiliary plane of the slave facet, triangulation, 7-point rule). Hence the
   formulation passes the patch test also for non-matching meshes, also with
   different faces: C3D8 (4 nodes), C3D4 (3 nodes), C3D10 (6 nodes, straight edges).
+  Nodes $f$ of the slave facets which are not tied here (slave nodes of another
+  tie, nodes of the master surface) keep their displacement and get their part of
+  $\ve D$ on the right-hand side:
+  $\ve D_{ss}\ve u_s=\ve M\ve u_m-\ve D_{sf}\ve u_f$.
 \end{itemize}
 \code{ADJUST=YES} moves the slave nodes onto the master surface; nodes outside
 the position tolerance (default 5\,\% of the facet size) are not tied.

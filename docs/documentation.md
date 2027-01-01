@@ -791,6 +791,9 @@ path, not the solution:
   auxiliary plane of the slave facet, triangulation, 7-point rule). Hence the
   formulation passes the patch test also for non-matching meshes, also with
   different faces: C3D8 (4 nodes), C3D4 (3 nodes), C3D10 (6 nodes, straight edges).
+  Nodes $f$ of the slave facets which are not tied here (slave nodes of another tie, nodes
+  of the master surface) keep their displacement and get their part of $\mathbf D$ on the right-hand side:
+  $\mathbf D_{ss}\mathbf u_s = \mathbf M\mathbf u_m - \mathbf D_{sf}\mathbf u_f$.
 
 `ADJUST=YES` moves the slave nodes onto the master surface; nodes outside the
 position tolerance (default 5 % of the facet size) are not tied.
@@ -969,7 +972,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:210-217`](../src_FEM/main/read_inp.py#L210-L217) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:213-220`](../src_FEM/main/read_inp.py#L213-L220) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:65-68`](../src_FEM/main/get_input.py#L65-L68) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:86-105`](../src_FEM/main/get_input.py#L86-L105) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:32-95`](../src_FEM/main/assembly.py#L32-L95) |
@@ -1017,16 +1020,16 @@ for every step, for every increment:       *STEP, *STATIC
 | Mortar integration rules | 2.2 | [`tie_constraint.py:162-173`](../src_FEM/main/tie_constraint.py#L162-L173) |
 | Clipping (Sutherland–Hodgman) | 2.9a | [`tie_constraint.py:182`](../src_FEM/main/tie_constraint.py#L182) |
 | node-to-surface: $\mathbf u_s=\sum N_a\mathbf u_a$ | 2.9a | [`tie_constraint.py:215`](../src_FEM/main/tie_constraint.py#L215) |
-| Mortar line: $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:245`](../src_FEM/main/tie_constraint.py#L245) |
-| Mortar surface: overlap, triangulation, $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:271`](../src_FEM/main/tie_constraint.py#L271) |
-| Assembly of $\mathbf D,\mathbf M$, $\mathbf C=\mathbf D^{-1}\mathbf M$ | 2.9a | [`tie_constraint.py:316-381`](../src_FEM/main/tie_constraint.py#L316-L381) (solution l. 363) |
-| Tie preprocessing (tolerance, slave selection) | 2.9a | [`tie_constraint.py:387`](../src_FEM/main/tie_constraint.py#L387) |
-| Matrix $\mathbf A$, rules for Dirichlet conflicts | 2.9c | [`tie_constraint.py:514-561`](../src_FEM/main/tie_constraint.py#L514-L561) |
-| Resolving chains $\mathbf T\leftarrow\mathbf A\mathbf T$ | 2.9c | [`tie_constraint.py:575-583`](../src_FEM/main/tie_constraint.py#L575-L583) |
-| $\mathbf T$, $\mathbf T_F$, $\mathbf T_s$ | 2.9c | [`tie_constraint.py:590-604`](../src_FEM/main/tie_constraint.py#L590-L604) |
-| Reaction forces $-(\mathbf T^T\mathbf R)_D$ | 2.9c | [`tie_constraint.py:612`](../src_FEM/main/tie_constraint.py#L612) |
-| $\mathbf u_s=\mathbf T_s\mathbf u_I$ | 2.9c | [`tie_constraint.py:622`](../src_FEM/main/tie_constraint.py#L622) |
-| Constraint forces | 2.9c | [`tie_constraint.py:632`](../src_FEM/main/tie_constraint.py#L632) |
+| Mortar line: $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:248`](../src_FEM/main/tie_constraint.py#L248) |
+| Mortar surface: overlap, triangulation, $\mathbf D_e$, $\mathbf M_e$ | 2.9a | [`tie_constraint.py:274`](../src_FEM/main/tie_constraint.py#L274) |
+| Assembly of $\mathbf D,\mathbf M$, $\mathbf C=\mathbf D^{-1}\mathbf M$ | 2.9a | [`tie_constraint.py:319-390`](../src_FEM/main/tie_constraint.py#L319-L390) (solution l. 373) |
+| Tie preprocessing (tolerance, slave selection) | 2.9a | [`tie_constraint.py:396`](../src_FEM/main/tie_constraint.py#L396) |
+| Matrix $\mathbf A$, rules for Dirichlet conflicts | 2.9c | [`tie_constraint.py:523-570`](../src_FEM/main/tie_constraint.py#L523-L570) |
+| Resolving chains $\mathbf T\leftarrow\mathbf A\mathbf T$ | 2.9c | [`tie_constraint.py:584-592`](../src_FEM/main/tie_constraint.py#L584-L592) |
+| $\mathbf T$, $\mathbf T_F$, $\mathbf T_s$ | 2.9c | [`tie_constraint.py:599-613`](../src_FEM/main/tie_constraint.py#L599-L613) |
+| Reaction forces $-(\mathbf T^T\mathbf R)_D$ | 2.9c | [`tie_constraint.py:621`](../src_FEM/main/tie_constraint.py#L621) |
+| $\mathbf u_s=\mathbf T_s\mathbf u_I$ | 2.9c | [`tie_constraint.py:631`](../src_FEM/main/tie_constraint.py#L631) |
+| Constraint forces | 2.9c | [`tie_constraint.py:641`](../src_FEM/main/tie_constraint.py#L641) |
 | Cross product matrix $[\mathbf r]_\times$ | 2.9b | [`coupling_constraint.py:80`](../src_FEM/main/coupling_constraint.py#L80) |
 | Rotational dofs of the reference nodes | 2.4 | [`coupling_constraint.py:90`](../src_FEM/main/coupling_constraint.py#L90) |
 | Tributary areas $A_i$, weight function $f$ | 2.9b | [`coupling_constraint.py:129`](../src_FEM/main/coupling_constraint.py#L129), [`:150`](../src_FEM/main/coupling_constraint.py#L150) |
@@ -1051,7 +1054,7 @@ for every step, for every increment:       *STEP, *STATIC
   `master_segments`), friction (`mu`, `eps_T`, `hist`, `hist_trial`,
   `slipdir`, `lambda_n`) and output (`gap`, `nactive`, `state`, `tforce`,
   `fcont`).
-* `tie` (`tie_constraint.py:610`): `T`, `TF`, `Ts`, `slaveDofs`, `indepDofs`,
+* `tie` (`tie_constraint.py:619`): `T`, `TF`, `Ts`, `slaveDofs`, `indepDofs`,
   `freeIndepDofs`, `tieDofs`.
 
 ### 3.5 Adding a new element / material
@@ -1063,7 +1066,7 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:49-95`](../src_FEM/main/assembly.py#L49-L95).
 3. Register the element type or material parameters in
-   [`read_inp.py:210`](../src_FEM/main/read_inp.py#L210).
+   [`read_inp.py:213`](../src_FEM/main/read_inp.py#L213).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
    [`FEM.py:444-445`](../FEM.py#L444-L445).

@@ -110,7 +110,8 @@
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
 #   (slave surface: node surface or element surface, master surface of a
 #    deformable body: element surface; 2d: node-to-segment, 3d:
-#    node-to-surface contact on bilinear faces, frictionless)
+#    node-to-surface contact on bilinear faces or triangles, the faces of
+#    C3D10 are divided into 4 triangles)
 #   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
 #                                       (element faces, CPE4: S1=n1-n2,
 #                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
@@ -121,7 +122,8 @@
 #                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
 #                                        S3=n2-n4-n3, S4=n3-n4-n1,
 #                                        C3D10: with the mid-side nodes;
-#                                        C3D4, C3D10 not for contact)
+#                                        C3D4, C3D10 not for contact with
+#                                        TYPE=SURFACE TO SURFACE)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -204,6 +206,7 @@ import numpy as np
 from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 from src_FEM.main.pretension import split_section, TOL
 from src_FEM.main.help_functions import facet_area_vector
+from src_FEM.contact.penalty_contact_nts3d import linear_triangles
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -223,8 +226,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
-# tetrahedra: their (triangular) faces are not available yet for contact,
-# see check_faces()
+# tetrahedra: their (triangular) faces are not available yet for contact
+# with TYPE=SURFACE TO SURFACE, see check_faces()
 TET_TYPES=['C3D4','C3D10']
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
@@ -1391,8 +1394,8 @@ def check_faces(model,name,tet=False):
         etype=model.elements[e][0]
         if etype in TET_TYPES and not tet:
             bs.error('surface %s: the faces of tetrahedra (element %i, %s) '
-                     'are not available yet for contact (possible: surface '
-                     'with TYPE=NODE as slave surface)'
+                     'are not available yet for contact with TYPE=SURFACE TO '
+                     'SURFACE (possible: TYPE=NODE TO SURFACE)'
                      %(name,e,etype),ls)
         if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
             bs.error('face %s of element type %s not supported'
@@ -1523,7 +1526,8 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
     if slave in model.node_surfaces:
         slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
     elif slave in model.element_surfaces:
-        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l)
+        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l,
+                                                      tet=True)
                             for n in f})
     else:
         b.error('slave surface %s not defined (surface with TYPE=NODE or '
@@ -1564,7 +1568,7 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
                     rs['radius'],u_R,half]
 
     if master in model.element_surfaces:
-        return [penalty,slave_nodes,'nts',
-                oriented_faces(model,master,node_id)]
+        return [penalty,slave_nodes,'nts',linear_triangles(
+                oriented_faces(model,master,node_id,tet=True))]
 
     b.error('master surface %s not defined' %master,l)

@@ -6,7 +6,10 @@
 # (the contact kinematics is evaluated in the current configuration x=X+u)
 # Theory: docs/contact_3d_surface_to_surface.md, sections 3 and 5
 #
-# slave node x_s, master face = bilinear quadrilateral (C3D8 face)
+# slave node x_s, master face = bilinear quadrilateral (C3D8 face) or plane
+# triangle (C3D4 face; the faces of C3D10 are divided into 4 triangles, see
+# linear_triangles). The formulas are written for the quadrilateral. Triangle:
+# 3 nodes (12 contact dofs), xi^1,xi^2>=0, xi^1+xi^2<=1, h_ab=0.
 #   x_m(xi) = sum_a N_a(xi) x_a,   xi=(xi^1,xi^2) in [-1,1]^2
 #   a_al = x_m,al                      (tangent vectors)
 #   m_ab = a_a . a_b,  m^ab = inv(m)   (metric)
@@ -80,6 +83,7 @@ from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 # tolerance of the projection: |xi|<=1+XI_TOL (slave nodes on edges between
 # two master faces are found despite round-off)
 XI_TOL=1.0e-8
+# (|xi|-1, triangle: see outside_face)
 # extension of the master faces: if no face has a projection with
 # |xi|<=1+XI_TOL, a projection with |xi|<=1+XI_EXT is accepted (slave nodes
 # on the boundary of the master surface do not lose the contact because of
@@ -87,13 +91,39 @@ XI_TOL=1.0e-8
 XI_EXT=0.02
 
 
+def linear_triangles(faces):
+    # faces with 6 nodes (C3D10) -->> 4 triangles with 3 nodes (same
+    # orientation), all other faces are not changed
+    out=[]
+    for f in faces:
+        if len(f)==6:
+            out+=[[f[i] for i in tri]
+                  for tri in [(0,3,5),(3,1,4),(5,4,2),(3,4,5)]]
+        else:
+            out.append(list(f))
+    return out
+
+
+def mixed_derivative(Xm):
+    # x_m,12 (other second derivatives are zero), plane triangle: 0
+    return D2N_QUAD@Xm if len(Xm)==4 else 0.0*Xm[0]
+
+
+def outside_face(xi,nf):
+    # distance of the projection point from the face in local coordinates
+    # (<=0: inside), edge length 2 as for the quadrilateral
+    if nf==4:
+        return np.max(np.abs(xi))-1.0
+    return 2.0*max(-xi[0],-xi[1],xi[0]+xi[1]-1.0)
+
+
 def project_on_face(xs,Xm,maxiter=30,tol=1.0e-13):
-    # closest point projection of xs onto the bilinear face Xm (4x3)
+    # closest point projection of xs onto the face Xm (4x3 or 3x3)
     # returns xi (None if the local Newton iteration fails)
     xi=np.zeros(2)
-    x12=D2N_QUAD@Xm
+    x12=mixed_derivative(Xm)
     for _ in range(maxiter):
-        (N,dN)=shape_function(2,4,xi)
+        (N,dN)=shape_function(2,len(Xm),xi)
         a=dN.T@Xm
         r=xs-N@Xm
         res=a@r
@@ -114,34 +144,35 @@ def project_on_face(xs,Xm,maxiter=30,tol=1.0e-13):
 
 def nts3d_kinematics(xs,Xm,xi=None):
     # projection point xi, gap g and surface quantities of slave node xs on
-    # master face Xm (4x3); None if the projection does not exist
+    # master face Xm (4x3 or 3x3); None if the projection does not exist
     if xi is None:
         xi=project_on_face(xs,Xm)
         if xi is None:
             return None
-    (N,dN)=shape_function(2,4,xi)
+    (N,dN)=shape_function(2,len(Xm),xi)
     a=dN.T@Xm
     nn=np.cross(a[0],a[1])
     n=nn/np.linalg.norm(nn)
     g=np.dot(xs-N@Xm,n)
     m=a@a.T
     h=np.zeros((2,2))
-    h[0,1]=h[1,0]=np.dot(D2N_QUAD@Xm,n)
+    h[0,1]=h[1,0]=np.dot(mixed_derivative(Xm),n)
     return (xi,g,n,a,m,h,N,dN)
 
 
 def nts3d_element(xs,Xm,eps,kin=None):
     # contact force vector and stiffness of one 3d NTS contact element
-    # dofs: [u_s,u_1,u_2,u_3,u_4] (each 3 components)
+    # dofs: [u_s,u_1,u_2,u_3(,u_4)] (each 3 components)
     if kin is None:
         kin=nts3d_kinematics(xs,Xm)
     (xi,g,n,a,m,h,N,dN)=kin
     z3=np.zeros(3)
+    nf=len(Xm)
 
-    Nv=np.concatenate([n]+[-N[k]*n for k in range(4)])
-    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(4)])
+    Nv=np.concatenate([n]+[-N[k]*n for k in range(nf)])
+    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(nf)])
        for al in range(2)]
-    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(4)])
+    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(nf)])
         for al in range(2)]
 
     mi=np.linalg.inv(m)
@@ -151,7 +182,7 @@ def nts3d_element(xs,Xm,eps,kin=None):
 
     mh=mi@h
     hmh=h@mi@h
-    DdG=np.zeros((15,15))
+    DdG=np.zeros((3+3*nf,3+3*nf))
     for al in range(2):
         for ga in range(2):
             c=(1.0 if al==ga else 0.0)-g*mh[al,ga]
@@ -178,24 +209,26 @@ def cnorm(v):
 def tangential_kinematics(xs,Xm,xi0):
     # tangential gap g_T (3) and its gradient G (3x15), normal gap g_N and
     # its gradient N (15) of slave node xs on master face Xm (4x3) with the
-    # anchor xi_0; complex arithmetic possible (complex step)
+    # anchor xi_0 (triangle, Xm 3x3: 12 instead of 15 components); complex
+    # arithmetic possible (complex step)
     xi=project_on_face(xs,Xm)
     if xi is None:
         return None
-    (N,dN)=shape_function(2,4,xi)
+    (N,dN)=shape_function(2,len(Xm),xi)
     a=dN.T@Xm
     nn=np.cross(a[0],a[1])
     n=nn/cnorm(nn)
     gN=np.dot(xs-N@Xm,n)
     m=a@a.T
     h=np.zeros((2,2),dtype=Xm.dtype)
-    h[0,1]=h[1,0]=np.dot(D2N_QUAD@Xm,n)
+    h[0,1]=h[1,0]=np.dot(mixed_derivative(Xm),n)
     z3=np.zeros(3)
+    nf=len(Xm)
 
-    Nv=np.concatenate([n]+[-N[k]*n for k in range(4)])
-    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(4)])
+    Nv=np.concatenate([n]+[-N[k]*n for k in range(nf)])
+    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(nf)])
        for al in range(2)]
-    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(4)])
+    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(nf)])
         for al in range(2)]
     mi=np.linalg.inv(m)
     Ai=np.linalg.inv(m-gN*h)
@@ -208,9 +241,9 @@ def tangential_kinematics(xs,Xm,xi0):
         for be in range(2):
             dn=dn-mi[al,be]*np.outer(a[be],w)
 
-    (N0,_)=shape_function(2,4,np.asarray(xi0,dtype=float))
+    (N0,_)=shape_function(2,len(Xm),np.asarray(xi0,dtype=float))
     d=xs-N0@Xm
-    dd=np.hstack([np.eye(3)]+[-N0[k]*np.eye(3) for k in range(4)])
+    dd=np.hstack([np.eye(3)]+[-N0[k]*np.eye(3) for k in range(nf)])
     dn_=np.dot(d,n)
     gT=d-dn_*n
     G=dd-np.outer(n,n@dd+d@dn)-dn_*dn
@@ -221,12 +254,12 @@ def anchor_after_slip(xs,Xm,xi,t,eps_T,xi0):
     # anchor xi_0 with eps_T P (x_s - x_m(xi_0)) = t: the tangential
     # components (tangent vectors a_al at the projection point xi) of
     # x_s - x_m(xi_0) - t/eps_T vanish
-    (N,dN)=shape_function(2,4,xi)
+    (N,dN)=shape_function(2,len(Xm),xi)
     a=dN.T@Xm
     y=xs-t/eps_T
     z=np.array(xi0,dtype=float)
     for _ in range(30):
-        (Nz,dNz)=shape_function(2,4,z)
+        (Nz,dNz)=shape_function(2,len(Xm),z)
         r=a@(y-Nz@Xm)
         J=a@(dNz.T@Xm).T
         dz=np.linalg.solve(J,r)
@@ -266,11 +299,11 @@ def nts3d_friction(xs,Xm,xi0,eps_N,eps_T,mu,e_prev=None):
 
     # second derivatives of g_T: d(G^T t)/du at fixed t (complex step)
     q=np.concatenate([xs,Xm.ravel()]).astype(complex)
-    Kt=np.zeros((15,15))
-    for kk in range(15):
+    Kt=np.zeros((len(q),len(q)))
+    for kk in range(len(q)):
         qc=q.copy()
         qc[kk]+=1j*H_CS
-        Gc=tangential_kinematics(qc[0:3],qc[3:].reshape(4,3),xi0)[1]
+        Gc=tangential_kinematics(qc[0:3],qc[3:].reshape(-1,3),xi0)[1]
         Kt[:,kk]=(Gc.T@t).imag/H_CS
 
     f=-G.T@t
@@ -301,10 +334,26 @@ def anchor3d(contact,ii,jj,ns,x,x_n):
         return xi0
     # the slave node changed the face: the material anchor point on the old
     # face is projected onto the new one (kept fixed in the tangent)
-    (N0,_)=shape_function(2,4,xi0)
-    pnt=N0@np.array([x(nn) for nn in faces[jj0]])
+    Xm=np.array([x(nn) for nn in faces[jj0]])
+    (N0,_)=shape_function(2,len(Xm),xi0)
+    pnt=N0@Xm
     z=project_on_face(pnt,np.array([x(nn) for nn in faces[jj]]))
     return xi0 if z is None else z
+
+
+def keep_triangle(xs,Xf,faces,jj0,jj):
+    # triangles: a slave node close to the edge between two triangles can
+    # jump between them in every Newton iteration (the normals are different,
+    # no convergence). It stays on the triangle jj0 of the last iteration as
+    # long as the projection is inside of the extended triangle and the new
+    # face jj is a neighbour. Returns the kinematics on jj0 or None.
+    if jj0<0 or jj0==jj or len(faces[jj0])!=3 or \
+       not set(faces[jj0])&set(faces[jj]):
+        return None
+    kin=nts3d_kinematics(xs,Xf[jj0])
+    if kin is None or outside_face(kin[0],3)>XI_EXT:
+        return None
+    return kin
 
 
 def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
@@ -326,6 +375,10 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     lo-=size[:,None]
     hi+=size[:,None]
 
+    # faces of the last Newton iteration (number+1, 0: no contact)
+    last=getattr(contact,'segment',None)
+    if last is None or len(last)!=len(contact.slave_nodes):
+        last=np.zeros(len(contact.slave_nodes),dtype=int)
     gap=np.full(len(contact.slave_nodes),np.nan)
     seg_active=np.zeros(len(contact.slave_nodes),dtype=int)
     nactive=0
@@ -353,7 +406,7 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             kin=nts3d_kinematics(xs,Xf[jj])
             if kin is None:
                 continue
-            outside=np.max(np.abs(kin[0]))-1.0
+            outside=outside_face(kin[0],len(faces[jj]))
             if outside>XI_EXT:
                 continue
             key=(outside>XI_TOL,abs(kin[1]))
@@ -363,6 +416,9 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             continue
 
         (jj,kin,key)=best
+        kold=keep_triangle(xs,Xf,faces,last[ii]-1,jj)
+        if kold is not None:
+            (jj,kin)=(last[ii]-1,kold)
         gap[ii]=kin[1]
 
         if kin[1]<0.0:
