@@ -14,6 +14,7 @@
 # examples in the folder examples.
 #
 # usage:  python FEM.py <input file> [--output-dir <folder>]
+#                       [--solver auto|superlu|pardiso] [--cores <n>]
 #
 # example calls (from the folder containing FEM.py):
 #   python FEM.py examples/truss_1d.inp              # 1d truss (T1D2)
@@ -40,6 +41,7 @@
 #   python FEM.py examples/tie_contact_coupling_2pairs_2d.inp  # 2 pairs
 #   python FEM.py examples/bolt_pretension_3d.inp    # bolted joint
 #   python FEM.py examples/beam_3d.inp --output-dir beam_results
+#   python FEM.py examples/beam_3d.inp --solver pardiso --cores 4
 #   python FEM.py -h                                 # help
 #
 # in Anaconda-Spyder the input file is given as command line option:
@@ -64,7 +66,7 @@ from src_FEM.main.get_input import input_data, input_contact
 from src_FEM.main.help_functions import scale_factor
 from src_FEM.main.assembly import assembly
 from src_FEM.main.sparse_matrix import SparseAssembler
-from src_FEM.main.solve import solve
+from src_FEM.main.solve import solve, configure_solver
 from src_FEM.main.output_vtk import output_vtk
 from src_FEM.main.output_terminal import output_terminal, output_contact, \
     output_tie, output_reference_nodes, output_springs
@@ -86,8 +88,10 @@ from src_FEM.contact.friction import friction_commit, friction_step_length
 OUTPUT_DIR='results'
 
 
-def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
+def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
+        cores=None):
     # return_all: return a dict with the results of the last step (tests)
+    # solver, cores: sparse solver (see configure_solver in solve.py)
 
     start_time=time.time()
 
@@ -95,6 +99,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False):
     # reading input file
     ###########################################################################
     print('Input file: %s \n' %input_file)
+    print('Linear solver: %s \n' %configure_solver(solver,cores))
     [io_file_name,nparts,nmat,ndf,ndm,nst,nnp,nel,nen,nqp,X1,connectivity,
         material_number,material,
         drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
@@ -544,6 +549,12 @@ def parse_arguments():
         help='input file in Abaqus format (.inp), e.g. examples/beam_3d.inp')
     parser.add_argument('--output-dir',default=OUTPUT_DIR,
         help='folder for the .vtu output files (default: %(default)s)')
+    parser.add_argument('--solver',choices=['auto','superlu','pardiso'],
+        help='sparse solver: superlu (one core), pardiso (several cores, '
+             'needs the module pypardiso), auto: pardiso if installed '
+             '(default: environment variable FEM_SOLVER or auto)')
+    parser.add_argument('--cores',type=int,
+        help='number of cores for pardiso (default: all)')
     args=parser.parse_args()
 
     # relative paths are also searched relative to the location of FEM.py
@@ -553,9 +564,9 @@ def parse_arguments():
                                 args.input_file)
     if not os.path.isfile(input_file):
         parser.error('input file %s not found' %args.input_file)
-    return (input_file,args.output_dir)
+    return (input_file,args.output_dir,args.solver,args.cores)
 
 
 if __name__=='__main__':
-    (input_file,output_dir)=parse_arguments()
-    fem(input_file,output_dir)
+    (input_file,output_dir,solver,cores)=parse_arguments()
+    fem(input_file,output_dir,solver=solver,cores=cores)

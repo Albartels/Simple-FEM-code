@@ -18,10 +18,42 @@ python FEM.py examples/L_shape_plane_strain.inp
 python FEM.py examples/beam_3d.inp
 python FEM.py examples/contact_nts_2d.inp
 python FEM.py examples/beam_3d.inp --output-dir beam_results
+python FEM.py examples/beam_3d.inp --solver pardiso --cores 4
 python FEM.py -h
 ```
 
 The input file is a required argument. In Anaconda-Spyder it is given under Run -> Configuration per file -> Command line options. The output is written in vtk format (`.vtu`) into the folder `results` (or the folder given by `--output-dir`), which can be read with the visualization program Paraview. Displacements and forces are also printed to the terminal.
+
+### Linear solver and number of cores
+The linear system of equations is solved with a direct sparse solver (`src_FEM/main/solve.py`). Two solvers are available:
+
+| Solver | Cores | Installation |
+|---|---|---|
+| SuperLU | 1 | part of scipy |
+| PARDISO (Intel MKL) | several | optional, `pip install pypardiso`, only for Intel/AMD processors (not for Macs with Apple chip) |
+
+Possible calls:
+
+```
+python FEM.py model.inp                              # auto: PARDISO if installed, otherwise SuperLU
+python FEM.py model.inp --solver superlu             # SuperLU, one core
+python FEM.py model.inp --solver pardiso             # PARDISO, all cores
+python FEM.py model.inp --solver pardiso --cores 4   # PARDISO, 4 cores
+```
+
+The same in Python: `fem('model.inp', solver='pardiso', cores=4)`. Without `--solver` the environment variable `FEM_SOLVER` (`auto`, `superlu` or `pardiso`) is used, if it is set. The solver and the number of cores are printed at the beginning of the calculation. `--solver pardiso` stops with an error message if `pypardiso` is missing.
+
+Both solvers give the same results up to round-off. If PARDISO has to modify pivots (e.g. for a model without sufficient supports) or if its solution is inaccurate, the system is solved again with SuperLU, so that singular systems are detected as before.
+
+Time for one solution (stiffness matrices of cubes, 4 cores with 2.1 GHz):
+
+| Elements | dofs | SuperLU | PARDISO, 1 core | PARDISO, 4 cores |
+|---|---|---|---|---|
+| `C3D10` | 9450 | 1.3 s | 0.24 s | 0.12 s |
+| `C3D8` | 26460 | 6.8 s | 1.1 s | 0.42 s |
+| `C3D10` | 26460 | 11.2 s | 1.3 s | 0.48 s |
+
+Only the solution of the system of equations uses several cores, the assembly of the elements and of the contact does not. For large models `FORMULATION=VOIGT` (see below) reduces the time of the assembly.
 
 ### Input format
 The input files use a subset of the Abaqus input format (`.inp`), which is read by `src_FEM/main/read_inp.py`. Lines starting with `**` are comments, keywords start with `*`, data lines are comma separated. Node and element numbers can be arbitrary, they are renumbered internally. A short example (one plane strain element):

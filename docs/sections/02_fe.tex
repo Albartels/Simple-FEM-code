@@ -292,7 +292,8 @@ variables and friction anchor points are committed.
   \ve f^{reac}_D=-\ve R_D=-\big(\ve f^{int}+\ve f^{vol}+\ve f^{sur}+\ve f^{dyn}+\ve f^{cont}\big)_D.
 \end{equation}
 The system of equations is solved with a sparse direct solver (SuperLU,
-\code{scipy.sparse.linalg.splu}), which also works for the non-symmetric
+\code{scipy.sparse.linalg.splu}, or optionally PARDISO on several cores, option
+\code{-{}-solver}), which also works for the non-symmetric
 matrices of friction. Beforehand it is checked whether dofs without stiffness
 exist (e.g.\ unconnected nodes or rotations that are not coupled). A singular
 system (rigid body motion) gives an error message, a very large estimated
