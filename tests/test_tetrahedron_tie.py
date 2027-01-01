@@ -22,6 +22,7 @@ from src_FEM.element.ansatz_function import shape_function
 from src_FEM.main.read_inp import ELEMENT_FACES
 from src_FEM.main.structured_mesh import block_3d, tet_mesh
 from src_FEM.main.tie_constraint import tie_preprocessing, \
+    tie_transformation, enforce_tie, \
     project_on_triangle, mortar_face
 
 TRI = np.array([[0, 0], [1, 0], [0, 1], [.5, 0], [.5, .5], [0, .5]])
@@ -291,3 +292,52 @@ def test_example(tmp_path):
     res = fem(fn, str(tmp_path), return_all=True)
     assert {el.nen for el in res['elements']} == {8, 10}
     assert check_tension(res)
+
+
+# ------------------------------------------------- shared slave nodes
+
+@pytest.mark.parametrize('etype', ALL)
+def test_two_ties_with_common_slave_nodes(etype, capsys):
+    # one slave surface (x=0..2) tied to two master bodies (x<1, x>1) with
+    # two ties: the slave nodes at x=1 belong to both ties. Translations
+    # and linear displacements have to be reproduced
+    Xs, cs = mesh(etype, 0, 1, (4, 2, 1), 0, 2)
+    X, fs, ties = [Xs], faces(Xs, cs, etype, 1), []
+    o = len(Xs)
+    for x0 in (0, 1):
+        Xm, cm = mesh('C3D8', 1, 2, (3, 3, 1), x0, x0+1)
+        ties.append({
+            'type': 'surface', 'formulation': 'surface_to_surface',
+            'adjust': False,
+            'slave': [f for _, _, f in fs
+                      if x0 < np.mean(Xs[np.array(f)-1, 0]) < x0+1],
+            'master': [[n+o for n in f]
+                       for _, _, f in faces(Xm, cm, 'C3D8', 1)]})
+        X.append(Xm)
+        o += len(Xm)
+    X = np.vstack(X)
+    constr, _ = tie_preprocessing(ties, X, 3, 3)
+    assert 'wrong coupling' not in capsys.readouterr().out
+    assert len(constr) == 3*len({n for _, _, f in fs for n in f})
+    tie = tie_transformation(constr, 3, len(X), [])
+    u = np.zeros((3*len(X), 2))
+    A = np.random.default_rng(5).normal(size=(3, 3))
+    exact = (X @ A.T+[1.0, 2.0, 3.0]).ravel()
+    u[tie.indepDofs, 0] = exact[tie.indepDofs]
+    enforce_tie(u, tie)
+    assert u[:, 0] == pytest.approx(exact, abs=1e-10)
+
+
+def test_slave_node_is_master_node():
+    # line tie, node 1 is slave and master node
+    X = np.array([[0, 0], [1, 0], [2, 0], [1.3, 0], [2, 0]], dtype=float)
+    constr, _ = tie_preprocessing([{
+        'type': 'line', 'formulation': 'surface_to_surface',
+        'master': [[1, 4], [4, 5]], 'slave': [[1, 2], [2, 3]]}], X, 2, 2)
+    assert {c[3]['node'] for c in constr} == {2, 3}
+    for sdof, mdofs, coeffs, info in constr:
+        if info['dof'] == 1:
+            m = np.array(mdofs)//2
+            assert sum(coeffs) == pytest.approx(1.0)
+            assert np.array(coeffs) @ X[m, 0] == pytest.approx(
+                X[sdof//2, 0])

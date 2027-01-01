@@ -238,6 +238,9 @@ def coupling_node_to_surface(X1, ndm, master, slave_nodes, project, postol,
 # coupling coefficients: surface-to-surface (mortar method)
 #   D_ij = int_overlap N^s_i N^s_j dA,   M_ik = int_overlap N^s_i N^m_k dA
 #   D u_s = M u_m   ->   u_s = D^{-1} M u_m = C u_m
+# Nodes f of the slave faces which are not tied here (slave nodes of another
+# tie or nodes of the master surface) keep their own displacement:
+#   D_ss u_s = M u_m - D_sf u_f
 # Integration over the overlap of slave and master segments/faces
 # (segment-based integration), therefore constant stresses are transferred
 # exactly across non-matching meshes (patch test).
@@ -327,6 +330,11 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
     mnodes = sorted({n for m in master for n in m})
     sidx = {s: ii for ii, s in enumerate(snodes)}
     midx = {m: ii for ii, m in enumerate(mnodes)}
+    # fixed nodes: additional columns of M (if not already master nodes)
+    fixed = {n for f in slave_ent for n in f}-set(snodes)
+    for n in sorted(fixed-set(mnodes)):
+        midx[n] = len(mnodes)
+        mnodes.append(n)
     D = np.zeros((len(snodes), len(snodes)))
     M = np.zeros((len(snodes), len(mnodes)))
 
@@ -347,6 +355,8 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
                 for b, sb in enumerate(se):
                     if sb in sidx:
                         D[sidx[sa], sidx[sb]] += De[a, b]
+                    else:
+                        M[sidx[sa], midx[sb]] -= De[a, b]
                 for k, mk in enumerate(me):
                     M[sidx[sa], midx[mk]] += Me[a, k]
 
@@ -368,9 +378,8 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
     if len(wrong) > 0:
         print('Warning: tie %s: wrong coupling coefficients of %i slave nodes '
               '(e.g. node %i, maximum error %8.2E), the results at the tie are '
-              'not reliable. Possible reasons: very small overlap of slave and '
-              'master faces at the edge of the master surface, slave nodes '
-              'which are also master nodes or slave nodes of another tie'
+              'not reliable. Possible reason: very small overlap of slave and '
+              'master faces at the edge of the master surface'
               % (name, len(wrong), wrong[0], np.max(err)))
 
     coupling = {}
