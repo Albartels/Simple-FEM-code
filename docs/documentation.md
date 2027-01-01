@@ -599,7 +599,8 @@ variables and friction anchor points are committed.
 ```
 
 The system of equations is solved with a sparse direct solver (SuperLU,
-`scipy.sparse.linalg.splu`), which also works for the non-symmetric matrices of
+`scipy.sparse.linalg.splu`, or optionally PARDISO on several cores, option
+`--solver`), which also works for the non-symmetric matrices of
 friction. Beforehand it is checked whether dofs without stiffness exist (e.g.
 unconnected nodes or rotations that are not coupled). A singular system (rigid
 body motion) gives an error message, a very large estimated condition number a
@@ -919,28 +920,28 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Step | Section | Position |
 |---|---|---|
-| Reading the input | – | [`FEM.py:102`](../FEM.py#L102) `read_inp` |
-| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:105`](../FEM.py#L105) |
-| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:109`](../FEM.py#L109) |
-| Coupling coefficients | 2.9b | [`FEM.py:112`](../FEM.py#L112) |
-| Element and dof structures | 2.4 | [`FEM.py:114`](../FEM.py#L114) `input_data` |
-| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:133`](../FEM.py#L133) |
-| Setting up the contact pairs | 1.4 | [`FEM.py:137-144`](../FEM.py#L137-L144) |
-| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:157`](../FEM.py#L157) |
-| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:266-289`](../FEM.py#L266-L289) |
-| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:295`](../FEM.py#L295), [`FEM.py:308`](../FEM.py#L308) |
-| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:311`](../FEM.py#L311) |
-| Newton loop | 2.5 | [`FEM.py:318`](../FEM.py#L318) |
-| Assembly of the elements | 2.3/2.4 | [`FEM.py:330`](../FEM.py#L330) |
-| Contact contributions per pair | 2.6/2.7 | [`FEM.py:338-353`](../FEM.py#L338-L353) |
-| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:354`](../FEM.py#L354) |
-| Residual $\mathbf R$ | 2.5 | [`FEM.py:358-360`](../FEM.py#L358-L360) |
-| Solution and update | 2.5/2.9c | [`FEM.py:365`](../FEM.py#L365) |
-| Friction: step length $\alpha$ | 2.8c | [`FEM.py:381-387`](../FEM.py#L381-L387) |
-| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:441-445`](../FEM.py#L441-L445) |
-| Reaction forces | 2.5/2.9c | [`FEM.py:449-456`](../FEM.py#L449-L456) |
-| Constraint forces | 2.9c | [`FEM.py:460`](../FEM.py#L460) |
-| Output | – | [`FEM.py:477`](../FEM.py#L477) ff. |
+| Reading the input | – | [`FEM.py:107`](../FEM.py#L107) `read_inp` |
+| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:110`](../FEM.py#L110) |
+| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:114`](../FEM.py#L114) |
+| Coupling coefficients | 2.9b | [`FEM.py:117`](../FEM.py#L117) |
+| Element and dof structures | 2.4 | [`FEM.py:119`](../FEM.py#L119) `input_data` |
+| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:138`](../FEM.py#L138) |
+| Setting up the contact pairs | 1.4 | [`FEM.py:142-149`](../FEM.py#L142-L149) |
+| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:162`](../FEM.py#L162) |
+| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:271-294`](../FEM.py#L271-L294) |
+| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:300`](../FEM.py#L300), [`FEM.py:313`](../FEM.py#L313) |
+| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:316`](../FEM.py#L316) |
+| Newton loop | 2.5 | [`FEM.py:323`](../FEM.py#L323) |
+| Assembly of the elements | 2.3/2.4 | [`FEM.py:335`](../FEM.py#L335) |
+| Contact contributions per pair | 2.6/2.7 | [`FEM.py:343-358`](../FEM.py#L343-L358) |
+| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:359`](../FEM.py#L359) |
+| Residual $\mathbf R$ | 2.5 | [`FEM.py:363-365`](../FEM.py#L363-L365) |
+| Solution and update | 2.5/2.9c | [`FEM.py:370`](../FEM.py#L370) |
+| Friction: step length $\alpha$ | 2.8c | [`FEM.py:386-392`](../FEM.py#L386-L392) |
+| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:446-450`](../FEM.py#L446-L450) |
+| Reaction forces | 2.5/2.9c | [`FEM.py:454-461`](../FEM.py#L454-L461) |
+| Constraint forces | 2.9c | [`FEM.py:465`](../FEM.py#L465) |
+| Output | – | [`FEM.py:482`](../FEM.py#L482) ff. |
 
 ### 3.3 Equations → code
 
@@ -982,11 +983,11 @@ for every step, for every increment:       *STEP, *STATIC
 | Assembly operator $\mathsf A$ | 2.4 | [`assembly.py:99-104`](../src_FEM/main/assembly.py#L99-L104) |
 | Triplets $(I,J,K_{IJ})$ of the element and contact matrices | 2.4 | [`sparse_matrix.py:37-42`](../src_FEM/main/sparse_matrix.py#L37-L42) |
 | Summation of the triplets, CSR matrix | 2.4 | [`sparse_matrix.py:52-59`](../src_FEM/main/sparse_matrix.py#L52-L59) |
-| Sparse LU decomposition | 2.5 | [`solve.py:51`](../src_FEM/main/solve.py#L51) |
+| Sparse LU decomposition | 2.5 | [`solve.py:113`](../src_FEM/main/solve.py#L113) |
 | Load curve $\lambda(t)$ | 1.2 | [`help_functions.py:13`](../src_FEM/main/help_functions.py#L13) |
-| $\mathbf K_{FF}\Delta\mathbf u_F=\mathbf R_F$, update | 2.5 | [`solve.py:72-102`](../src_FEM/main/solve.py#L72-L102) |
-| Check for missing stiffness / singularity | 2.5 | [`solve.py:29`](../src_FEM/main/solve.py#L29) |
-| $\mathbf T_F^T\mathbf K\mathbf T_F\,\Delta\mathbf u_F=\mathbf T_F^T\mathbf R$ | 2.9c | [`solve.py:105-127`](../src_FEM/main/solve.py#L105-L127) |
+| $\mathbf K_{FF}\Delta\mathbf u_F=\mathbf R_F$, update | 2.5 | [`solve.py:157-187`](../src_FEM/main/solve.py#L157-L187) |
+| Check for missing stiffness / singularity | 2.5 | [`solve.py:116`](../src_FEM/main/solve.py#L116) |
+| $\mathbf T_F^T\mathbf K\mathbf T_F\,\Delta\mathbf u_F=\mathbf T_F^T\mathbf R$ | 2.9c | [`solve.py:190-212`](../src_FEM/main/solve.py#L190-L212) |
 
 #### Contact and friction
 
@@ -1072,7 +1073,7 @@ for every step, for every increment:       *STEP, *STATIC
    [`read_inp.py:211`](../src_FEM/main/read_inp.py#L211).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
-   [`FEM.py:444-445`](../FEM.py#L444-L445).
+   [`FEM.py:449-450`](../FEM.py#L449-L450).
 
 For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of
