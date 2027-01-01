@@ -526,6 +526,16 @@ Stage 2: mortar contact 3D (penalty, frictionless) = the actual surface-to-surfa
 - Open points: cost (assembly ~2× NTS due to the complex step), dual shape functions, edges of the
   slave surface without master coverage are only weighted partially (correct, but $A_j$ small),
   search with bounding boxes (brute force).
+- Triangular faces (C3D4, C3D10) — **implemented**, all combinations with C3D8, also with friction.
+  C3D4: same formulas with the linear shape functions. C3D10: with the quadratic shape functions as
+  weights the corner nodes would have $A_j = \int N_j\,dA = 0$. Therefore every face is divided into
+  4 plane triangles (`facets`), and different functions are used for pressure and displacement:
+  $D_{jk} = \int W_j N^s_k\,dA$, $M_{jl} = \int W_j N^m_l\,dA$ with $W_j$ linear on every triangle
+  ($A_j>0$) and the quadratic $N^s_k$, $N^m_l$ of the face. Because of $\sum_j W_j = 1$ a constant
+  pressure gives the consistent nodal forces $p\int N^s_k\,dA$: the contact patch test is passed
+  exactly. Overlap, projection and normals use the plane triangles; for a deformed (curved) face
+  this is an approximation, the force equilibrium remains exact. Tests:
+  `tests/test_tetrahedron_mortar.py`, example `examples/contact_mortar_tet10_3d.inp`.
 
 Stage 3: friction
 - NTS 3D — **implemented** (`nts3d_friction` in `penalty_contact_nts3d.py`):

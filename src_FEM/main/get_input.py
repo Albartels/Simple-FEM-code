@@ -202,9 +202,9 @@ def input_contact(ndm,nnp,contactparameter,friction=None):
         contact.slave_faces=[[int(nn) for nn in f]
                              for f in contactparameter[4]]
         for f in contact.master_segments+contact.slave_faces:
-            if len(f)!=4:
+            if len(f) not in [3,4,6]:
                 sys.exit('Error: surface-to-surface contact needs faces with '
-                         '4 nodes')
+                         '3, 4 or 6 nodes')
             for nn in f:
                 if nn<1 or nn>nnp:
                     sys.exit('Error: contact node %i does not exist' %nn)

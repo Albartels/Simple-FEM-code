@@ -121,9 +121,7 @@
 #                                        S6=n4-n8-n5-n1,
 #                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
 #                                        S3=n2-n4-n3, S4=n3-n4-n1,
-#                                        C3D10: with the mid-side nodes;
-#                                        C3D4, C3D10 not for contact with
-#                                        TYPE=SURFACE TO SURFACE)
+#                                        C3D10: with the mid-side nodes)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -153,8 +151,8 @@
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
 #     mortar (3d) : [penalty,slave_nodes,'mortar',master_faces,slave_faces]
-#                   (master segments: 2 nodes in 2d, 4 nodes in 3d with
-#                    outward normal (x3-x1)x(x4-x2))
+#                   (master segments: 2 nodes in 2d, 3 or 4 nodes in 3d,
+#                    faces: 3, 4 or 6 nodes, outward normal)
 #   (empty list if no contact pair is defined)
 #
 # Tie constraints (master-slave coupling, see tie_constraint.py):
@@ -226,9 +224,6 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
-# tetrahedra: their (triangular) faces are not available yet for contact
-# with TYPE=SURFACE TO SURFACE, see check_faces()
-TET_TYPES=['C3D4','C3D10']
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
 VOIGT_TYPE=6
@@ -1193,7 +1188,7 @@ def read_pretensions(model):
                     '*BOLT LOAD' %n)
         nodes.add(n)
         if c['surface'] in model.element_surfaces:
-            check_faces(model,c['surface'],tet=True)
+            check_faces(model,c['surface'])
         (pairs,normal)=split_section(model,c,ELEMENT_FACES)
         pretensions.append({'name':c['name'],'node':n,'pairs':pairs,
                             'normal':normal,'force':c['force'],
@@ -1363,8 +1358,7 @@ def read_couplings(model,node_id,ndm):
                 b.error('REF NODE %i not defined' %ref)
         # coupling surface: element or node surface
         if c['surface'] in model.element_surfaces:
-            facets=surface_facets(model,c['surface'],node_id,b,b.line,
-                                  tet=True)
+            facets=surface_facets(model,c['surface'],node_id,b,b.line)
             nodes=sorted({n for f in facets for n in f})
         elif c['surface'] in model.node_surfaces:
             facets=None
@@ -1386,25 +1380,19 @@ def read_couplings(model,node_id,ndm):
     return couplings
 
 
-def check_faces(model,name,tet=False):
+def check_faces(model,name):
     # stop, if a used element surface has faces which are not available
-    # tet: faces of tetrahedra (3 or 6 nodes) are possible
     (faces,bs)=model.element_surfaces[name]
     for (e,face,ls) in faces:
         etype=model.elements[e][0]
-        if etype in TET_TYPES and not tet:
-            bs.error('surface %s: the faces of tetrahedra (element %i, %s) '
-                     'are not available yet for contact with TYPE=SURFACE TO '
-                     'SURFACE (possible: TYPE=NODE TO SURFACE)'
-                     %(name,e,etype),ls)
         if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
             bs.error('face %s of element type %s not supported'
                      %(face,etype),ls)
 
 
-def surface_facets(model,name,node_id,block,line,tet=False):
+def surface_facets(model,name,node_id,block,line):
     # element surface -->> list of facets (internal node numbers)
-    check_faces(model,name,tet)
+    check_faces(model,name)
     (faces,bs)=model.element_surfaces[name]
     facets=[]
     for (e,face,ls) in faces:
@@ -1434,7 +1422,7 @@ def read_ties(model,node_id,ndm):
         postol=None if postol is None else to_float(b,postol,l)
 
         if slave in model.element_surfaces:
-            slave_ent=surface_facets(model,slave,node_id,b,l,tet=True)
+            slave_ent=surface_facets(model,slave,node_id,b,l)
         elif slave in model.node_surfaces:
             # node based slave surface: always node-to-surface
             slave_ent=[node_id[n] for n in model.node_surfaces[slave]]
@@ -1445,8 +1433,7 @@ def read_ties(model,node_id,ndm):
         ties.append({'name':name,
                      'type':'line' if ndm==2 else 'surface',
                      'formulation':formulation,
-                     'master':surface_facets(model,master,node_id,b,l,
-                                             tet=True),
+                     'master':surface_facets(model,master,node_id,b,l),
                      'slave':slave_ent,
                      'position_tolerance':postol,
                      'adjust':adjust=='YES',
@@ -1498,10 +1485,10 @@ def read_contact(filename,model,node_id,ndm):
     return contacts
 
 
-def oriented_faces(model,name,node_id,tet=False):
+def oriented_faces(model,name,node_id):
     # element surface -->> faces (internal node numbers); 3d faces are
     # ordered such that the normal (right-hand rule) points out of the element
-    check_faces(model,name,tet)
+    check_faces(model,name)
     (faces,bs)=model.element_surfaces[name]
     segments=[]
     for (e,face,ls) in faces:
@@ -1526,8 +1513,7 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
     if slave in model.node_surfaces:
         slave_nodes=[node_id[n] for n in model.node_surfaces[slave]]
     elif slave in model.element_surfaces:
-        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l,
-                                                      tet=True)
+        slave_nodes=sorted({n for f in surface_facets(model,slave,node_id,b,l)
                             for n in f})
     else:
         b.error('slave surface %s not defined (surface with TYPE=NODE or '
@@ -1569,6 +1555,6 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
 
     if master in model.element_surfaces:
         return [penalty,slave_nodes,'nts',linear_triangles(
-                oriented_faces(model,master,node_id,tet=True))]
+                oriented_faces(model,master,node_id))]
 
     b.error('master surface %s not defined' %master,l)

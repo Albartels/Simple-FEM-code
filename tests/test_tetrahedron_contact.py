@@ -115,7 +115,8 @@ def test_friction(mu, state):
 # ------------------------------------------------- two blocks
 
 def blocks(master, slave, nm, ns, x0=0.0, x1=1.0, d=0.0, h=1.0,
-           penalty=1e5, top='', friction='', inc=1, solver='15, 1e-9'):
+           penalty=1e5, top='', friction='', inc=1, solver='15, 1e-9',
+           ctype=''):
     # master block [0,1]^3, slave block [x0,x1]^2 x [1-d,1+h-d] on top,
     # bottom supported in z, reference node 9000 on the top surface
     Xa, ca = mesh(master, 0, 1, nm)
@@ -146,8 +147,8 @@ def blocks(master, slave, nm, ns, x0=0.0, x1=1.0, d=0.0, h=1.0,
     b = [find(Xb, [x0, x0, 1+h-d], o), find(Xb, [x1, x0, 1+h-d], o)]
     if friction:
         t += '*SURFACE INTERACTION, NAME=F\n*FRICTION\n%s\n' % friction
-    t += '*CONTACT PAIR, PENALTY=%g%s\nSLAVE, MASTER\n' % (
-        penalty, ', INTERACTION=F' if friction else '')
+    t += '*CONTACT PAIR, PENALTY=%g%s%s\nSLAVE, MASTER\n' % (
+        penalty, ', INTERACTION=F' if friction else '', ctype)
     t += '*MATERIAL, NAME=M\n*ELASTIC\n1000., 0.3\n*SOLID SECTION, ' \
          'ELSET=ALL, MATERIAL=M, FORMULATION=VOIGT\n'
     t += '*BOUNDARY\nBOTTOM, 3, 3\n%i, 1, 2\n%i, 2, 2\n' % tuple(a)

@@ -7,8 +7,8 @@ B2 is done as well, and `shape_function` is now also used by the 3D contact and 
 B1 and B3 are done: `gaussintegrationdata(ndm,nen,nqp)` selects the rule by the element shape. `C3D4` (step 4) and
 in addition `C3D10` are implemented and can be combined with `C3D8` (`C3D10` only with a warning: not conforming).
 Step 5 (D1-D3: orientation, couplings, ties) is done for faces with 3 and 6 nodes, as well as pre-tension sections.
-Of step 6 the node-to-surface contact (D4) is done; in the mortar contact (D5) these faces are rejected with a clear message.
-Open are the steps 2, 4 (only `C3D6`), 6 (only D5).
+Step 6 (D4, D5: node-to-surface and mortar contact) is done as well.
+Open are the steps 2 and 4 (only `C3D6`).
 Sections 1 and 2 describe the state before the change.
 
 ## 1. Summary

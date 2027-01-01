@@ -94,7 +94,7 @@ def test_face_nodes_and_orientation(tmp_path, nen):
     text += '*SURFACE, NAME=S, TYPE=ELEMENT\n'+''.join(
         '%i, S%i\n' % (e+1, s) for e in range(6) for s in range(1, 5))
     model = read_model(read_blocks(write(tmp_path, text)))
-    faces = oriented_faces(model, 'S', {n: n for n in model.nodes}, tet=True)
+    faces = oriented_faces(model, 'S', {n: n for n in model.nodes})
     for e in range(6):
         Xe = X[conn[e]-1]
         total = np.zeros(3)

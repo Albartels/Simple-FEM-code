@@ -201,24 +201,6 @@ def test_rigid_contact_node_surface(tmp_path, nen):
     assert E*0.01*4 < fc < stress(np.diag([0, 0, 0.01]))[2, 2]*4
 
 
-SURF = '*SURFACE, NAME=S, TYPE=ELEMENT\nT1, S1\n' \
-       '*SURFACE, NAME=N, TYPE=NODE\n8\n'
-
-
-@pytest.mark.parametrize('nen', [4, 10])
-@pytest.mark.parametrize('text', [
-    '*CONTACT PAIR, PENALTY=1e3, TYPE=SURFACE TO SURFACE\nS, S\n'])
-def test_faces_not_available(tmp_path, nen, text):
-    # clear message instead of wrong results
-    X, tets = tet_mesh(*distorted_block(), nen)
-    extra = '*NODE\n999, 0., 0., 5.\n*ELSET, ELSET=T1\n1\n'+SURF+text
-    s = model(X, [('C3D%i' % nen, tets)], [(1, 1, 0.0)], extra=extra)
-    fn = tmp_path/'model.inp'
-    fn.write_text(s)
-    with pytest.raises(InputError, match='faces of tetrahedra .*C3D%i' % nen):
-        read_inp(str(fn))
-
-
 def test_pretension_section_next_to_tetrahedra(tmp_path):
     # the surface consists of C3D8 faces, the faces of C3D4 are missing
     X, conn = distorted_block()

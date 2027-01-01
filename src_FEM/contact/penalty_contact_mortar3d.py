@@ -6,17 +6,24 @@
 # frictionless (contact kinematics in the current configuration x=X+u)
 # Theory: docs/contact_3d_surface_to_surface.md, section 6
 #
-# Slave and master surface: bilinear faces (C3D8 faces), ordered such that
-# the face normal points out of the body (slave normal -> towards master).
+# Slave and master surface: bilinear faces (C3D8), linear triangles (C3D4) or
+# quadratic triangles (C3D10), ordered such that the face normal points out
+# of the body (slave normal -> towards master). All combinations are possible.
 #
 # Mortar integrals over the overlap of slave face and master face
 # (segment-based integration, as for the mortar tie):
-#   D_jk = int N^s_j N^s_k dA,   M_jl = int N^s_j N^m_l dA
-# Weighted gap and nodal area of slave node j (standard shape functions as
-# weights, sum_k N_k = 1):
-#   d_j = sum_l M_jl x_l - sum_k D_jk x_k     (= int N_j (x_m - x_s) dA)
+#   D_jk = int W_j N^s_k dA,   M_jl = int W_j N^m_l dA
+# W_j: interpolation of the contact pressure and weight of the gap,
+# C3D8, C3D4: W_j = N^s_j
+# C3D10: the faces are divided into 4 plane triangles (facets). W_j is linear
+#   on every facet, N_k remain the quadratic shape functions of the face.
+#   (With W_j = N^s_j the corner nodes had the area A_j = int N_j dA = 0 and
+#   their gap could not be controlled.)
+# The facets are used for the overlap, the projections and the normals.
+# Weighted gap and nodal area of slave node j (sum_j W_j = sum_k N_k = 1):
+#   d_j = sum_l M_jl x_l - sum_k D_jk x_k     (= int W_j (x_m - x_s) dA)
 #   g_j = n_j . d_j                           (weighted gap, <0: penetration)
-#   A_j = sum_k D_jk                          (= int N_j dA)
+#   A_j = sum_k D_jk                          (= int W_j dA)
 #   n_j : averaged unit normal of the slave faces at node j
 # Penalty (eps: pressure per length of mean penetration):
 #   p_j = eps <-g_j> / A_j                    (contact pressure of node j)
@@ -24,14 +31,15 @@
 #   slave node k : f_k = - sum_j p_j D_jk n_j
 #   master node l: f_l = + sum_j p_j M_jl n_j
 # A constant pressure is transferred exactly across non-matching meshes
-# (contact patch test), the forces are in equilibrium (sum_k D_jk =
-# sum_l M_jl = A_j).
+# (contact patch test, sum_j W_j = 1 and sum_j p_j D_jk = p int N_k dA), the
+# forces are in equilibrium (sum_k D_jk = sum_l M_jl = A_j).
 #
 # Tangent K = -df/du (consistent, non-symmetric), with the derivatives of
 # D, M (overlap polygon, projections), of the nodal normals n_j and of the
 # nodal areas A_j. The derivatives of D and M of one pair of faces with
-# respect to its 24 nodal coordinates are computed by complex step
-# differentiation (exact to machine precision), all 24 directions at once
+# respect to the nodal coordinates of both facets (24 for two quadrilaterals)
+# are computed by complex step differentiation (exact to machine precision),
+# all directions at once
 # (batch dimension of the arrays). The decisions of the polygon clipping are
 # taken on the real part, which is identical for all directions.
 #
@@ -64,11 +72,16 @@ import numpy as np
 from src_FEM.main.sparse_matrix import add_to_matrix
 
 from src_FEM.element.ansatz_function import shape_function, CORNERS
+from src_FEM.contact.penalty_contact_nts3d import SUB_TRIANGLES
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # complex step
 H_CS=1.0e-30
+
+# local coordinates of the nodes of the triangle with 6 nodes
+XI_TRI6=np.array([[0.0,0.0],[1.0,0.0],[0.0,1.0],
+                  [0.5,0.0],[0.5,0.5],[0.0,0.5]])
 
 
 def cnorm(v):
@@ -77,8 +90,11 @@ def cnorm(v):
 
 
 def face_normal(X,corner=None):
-    # unit normal of faces X (B,4,3) at the center or at a corner
-    if corner is None:
+    # unit normal of facets X (B,4,3) at the center or at a corner, triangles
+    # X (B,3,3): constant normal
+    if X.shape[1]==3:
+        nn=np.cross(X[:,1]-X[:,0],X[:,2]-X[:,0])
+    elif corner is None:
         nn=np.cross(X[:,2]-X[:,0],X[:,3]-X[:,1])
     else:
         _,dN=shape_function(2,4,CORNERS[2,4][corner])
@@ -127,12 +143,12 @@ def clip_b(subject,clip):
 
 def project_along(x,n,X,maxiter=25,tol=1.0e-13):
     # projection of the points x (B,3) along the direction n (B,3) onto the
-    # bilinear faces X (B,4,3): x_face(xi) = x + t n  -->> xi (B,2)
-    B=x.shape[0]
+    # facets X (B,4,3) or (B,3,3): x_face(xi) = x + t n  -->> xi (B,2)
+    B,nf=X.shape[0:2]
     xi=np.zeros((B,2),dtype=x.dtype)
     t=np.zeros(B,dtype=x.dtype)
     for _ in range(maxiter):
-        N,dN=shape_function(2,4,xi)
+        N,dN=shape_function(2,nf,xi)
         R=np.einsum('bk,bkd->bd',N,X)-x-t[:,None]*n
         a=np.einsum('bka,bkd->bad',dN,X)
         J=np.stack([a[:,0],a[:,1],-n],axis=2)
@@ -144,9 +160,21 @@ def project_along(x,n,X,maxiter=25,tol=1.0e-13):
     return xi
 
 
-def mortar_pair(Xs,Xm):
-    # mortar integrals of slave faces Xs (B,4,3) and master faces Xm (B,4,3)
-    # returns D (B,4,4), M (B,4,4) or None (no overlap)
+def face_functions(nf,sub,xi):
+    # shape functions of the displacements at the points xi of a facet with
+    # nf corners; sub: number of the triangle in a face with 6 nodes (None:
+    # the facet is the whole face)
+    N,_=shape_function(2,nf,xi)
+    if sub is None:
+        return N
+    return shape_function(2,6,N@XI_TRI6[list(SUB_TRIANGLES[sub])])[0]
+
+
+def mortar_pair(Xs,Xm,subs=None,subm=None):
+    # mortar integrals of slave facets Xs (B,ns,3) and master facets
+    # Xm (B,nm,3), ns,nm = 3 or 4 corners; subs, subm: see face_functions()
+    # returns D (B,ns,nks), M (B,ns,nkm) or None (no overlap), nks, nkm:
+    # number of nodes of the faces (3, 4 or 6)
     B=Xs.shape[0]
     # auxiliary plane of the slave face
     c=np.mean(Xs,axis=1)
@@ -157,7 +185,7 @@ def mortar_pair(Xs,Xm):
     e2=np.cross(n,e1)
     to2d=lambda X: [np.stack([np.sum((X[:,a]-c)*e1,axis=1),
                               np.sum((X[:,a]-c)*e2,axis=1)],axis=1)
-                    for a in range(4)]
+                    for a in range(X.shape[1])]
     Ps=to2d(Xs)
     Pm=to2d(Xm)
     if polygon_area_b(Ps)[0].real<0.0:
@@ -191,23 +219,30 @@ def mortar_pair(Xs,Xm):
     rep=lambda Y: np.repeat(Y,ng,axis=0)
     xf=x.reshape(B*ng,3)
     nf=rep(n)
-    Ns,_=shape_function(2,4,project_along(xf,nf,rep(Xs)))
-    Nm,_=shape_function(2,4,project_along(xf,nf,rep(Xm)))
-    Ns=Ns.reshape(B,ng,4)
-    Nm=Nm.reshape(B,ng,4)
-    D=np.einsum('bg,bgj,bgk->bjk',dA,Ns,Ns)
-    M=np.einsum('bg,bgj,bgk->bjk',dA,Ns,Nm)
+    ns,nm=Xs.shape[1],Xm.shape[1]
+    xis=project_along(xf,nf,rep(Xs))
+    W,_=shape_function(2,ns,xis)                  # weights (pressure)
+    Ns=face_functions(ns,subs,xis)
+    Nm=face_functions(nm,subm,project_along(xf,nf,rep(Xm)))
+    W=W.reshape(B,ng,-1)
+    Ns=Ns.reshape(B,ng,-1)
+    Nm=Nm.reshape(B,ng,-1)
+    D=np.einsum('bg,bgj,bgk->bjk',dA,W,Ns)
+    M=np.einsum('bg,bgj,bgk->bjk',dA,W,Nm)
     return D,M
 
 
-def mortar_pair_derivatives(Xs,Xm):
-    # D, M (4x4) and their derivatives dD, dM (4x4x24) with respect to the
-    # coordinates [Xs (4x3), Xm (4x3)] (complex step, all directions at once)
+def mortar_pair_derivatives(Xs,Xm,subs=None,subm=None):
+    # D, M and their derivatives dD, dM (last index) with respect to the
+    # coordinates [Xs (ns x 3), Xm (nm x 3)] of the corners of the facets
+    # (complex step, all directions at once)
+    ns=len(Xs)
     X=np.concatenate([Xs,Xm]).astype(complex)
-    Xb=np.repeat(X[None],25,axis=0)
-    for ii in range(24):
+    nd=X.size
+    Xb=np.repeat(X[None],nd+1,axis=0)
+    for ii in range(nd):
         Xb[ii+1,ii//3,ii%3]+=1j*H_CS
-    res=mortar_pair(Xb[:,0:4],Xb[:,4:8])
+    res=mortar_pair(Xb[:,:ns],Xb[:,ns:],subs,subm)
     if res is None:
         return None
     D,M=res
@@ -217,48 +252,70 @@ def mortar_pair_derivatives(Xs,Xm):
 
 
 def nodal_normal(Xf,corners):
-    # averaged unit normal of a slave node from its faces Xf (B,nf,4,3)
-    # (corners: local corner of the node in each face)
+    # averaged unit normal of a slave node from its facets, Xf: list of
+    # (B,4,3) or (B,3,3) (corners: local corner of the node in each facet)
     v=0.0
-    for f,c in enumerate(corners):
-        v=v+face_normal(Xf[:,f],c)
+    for X,c in zip(Xf,corners):
+        v=v+face_normal(X,c)
     return v/cnorm(v)[:,None]
 
 
 def nodal_normal_derivative(Xf,corners):
-    # nodal normal n (3) and dn (3, 3*4*nf) with respect to the face nodes
-    nf=Xf.shape[0]
-    nd=12*nf
-    Xb=np.repeat(Xf.astype(complex)[None],nd+1,axis=0)
-    for ii in range(nd):
-        Xb[ii+1,ii//12,(ii%12)//3,ii%3]+=1j*H_CS
+    # nodal normal n (3) and list of dn (3, 3*corners) with respect to the
+    # corners of every facet, Xf: list of (4,3) or (3,3)
+    off=np.cumsum([0]+[X.size for X in Xf])
+    nd=off[-1]
+    Xb=[np.repeat(X.astype(complex)[None],nd+1,axis=0) for X in Xf]
+    for f,X in enumerate(Xf):
+        for ii in range(X.size):
+            Xb[f][off[f]+ii+1,ii//3,ii%3]+=1j*H_CS
     n=nodal_normal(Xb,corners)
-    return n[0].real,(n[1:].imag/H_CS).T
+    dn=(n[1:].imag/H_CS).T
+    return n[0].real,[dn[:,off[f]:off[f+1]] for f in range(len(Xf))]
+
+
+def facets(faces):
+    # facets (corner nodes, nodes of the face, number of the triangle) of the
+    # faces; 6 nodes (C3D10): 4 triangles, otherwise the face itself
+    out=[]
+    for f in faces:
+        if len(f)==6:
+            out+=[([f[i] for i in tri],list(f),sub)
+                  for sub,tri in enumerate(SUB_TRIANGLES)]
+        else:
+            out.append((list(f),list(f),None))
+    return out
 
 
 def mortar_setup(contact):
-    # topology of the slave surface (once): slave nodes and their faces
+    # topology of the surfaces (once): facets, slave nodes and their facets
     if hasattr(contact,'node_faces'):
         return
+    contact.sfacets=facets(contact.slave_faces)
+    contact.mfacets=facets(contact.master_segments)
     sidx={n:i for i,n in enumerate(contact.slave_nodes)}
     node_faces=[[] for _ in contact.slave_nodes]
-    for a,face in enumerate(contact.slave_faces):
-        for c,nn in enumerate(face):
+    for a,(cn,fn,sub) in enumerate(contact.sfacets):
+        for c,nn in enumerate(cn):
             node_faces[sidx[nn]].append((a,c))
     contact.sidx=sidx
     contact.node_faces=node_faces
 
 
-def find_pairs(Xs,Xm,faces):
-    # pairs (a,b,D,M) of the slave faces a in faces (coordinates Xs) and the
-    # master faces b (coordinates Xm) with overlap: bounding boxes (enlarged
-    # by the face sizes) and opposite normals
+def find_pairs(Xs,Xm,sfacets,mfacets,numbers):
+    # pairs (a,b,D,M) of the slave facets a in numbers (coordinates Xs) and
+    # the master facets b (coordinates Xm) with overlap: bounding boxes
+    # (enlarged by the facet sizes) and opposite normals
     box=lambda X: (X.min(axis=0),X.max(axis=0))
     mlo,mhi=map(np.array,zip(*[box(X) for X in Xm]))
     msize=np.max(mhi-mlo,axis=1)
-    mnrm=face_normal(np.array(Xm))
+    mnrm=np.zeros((len(Xm),3))
+    for nf in (3,4):
+        idx=[b for b,X in enumerate(Xm) if len(X)==nf]
+        if len(idx)>0:
+            mnrm[idx]=face_normal(np.array([Xm[b] for b in idx]))
     pairs=[]
-    for a in faces:
+    for a in numbers:
         X=Xs[a]
         lo,hi=box(X)
         delta=max(np.max(hi-lo),0.0)
@@ -267,23 +324,23 @@ def find_pairs(Xs,Xm,faces):
                                &(hi+delta+msize[:,None]>=mlo),axis=1)
                         &(mnrm@snrm<0.0))[0]
         for b in cand:
-            res=mortar_pair(X[None],Xm[b][None])
+            res=mortar_pair(X[None],Xm[b][None],sfacets[a][2],mfacets[b][2])
             if res is not None:
                 pairs.append((a,b,res[0][0],res[1][0]))
     return pairs
 
 
-def mortar_rows(pairs,sfaces,mfaces,node):
+def mortar_rows(pairs,sfacets,mfacets,node):
     # rows of D and M of one slave node: {slave node: D_jk},{master node: M_jl}
     Drow={}
     Mrow={}
     for (a,b,D,M) in pairs:
-        if node not in sfaces[a]:
+        if node not in sfacets[a][0]:
             continue
-        al=list(sfaces[a]).index(node)
-        for k,nn in enumerate(sfaces[a]):
+        al=sfacets[a][0].index(node)
+        for k,nn in enumerate(sfacets[a][1]):
             Drow[nn]=Drow.get(nn,0.0)+D[al,k]
-        for l,nn in enumerate(mfaces[b]):
+        for l,nn in enumerate(mfacets[b][1]):
             Mrow[nn]=Mrow.get(nn,0.0)+M[al,l]
     return Drow,Mrow
 
@@ -295,12 +352,13 @@ def old_rows(contact,j,x_n):
     if not hasattr(contact,'rows_cache'):
         contact.rows_cache={}
     if j not in contact.rows_cache:
-        sfaces=contact.slave_faces
-        mfaces=contact.master_segments
-        Xs=[np.array([x_n(nn) for nn in f]) for f in sfaces]
-        Xm=[np.array([x_n(nn) for nn in f]) for f in mfaces]
-        pairs=find_pairs(Xs,Xm,[a for (a,c) in contact.node_faces[j]])
-        contact.rows_cache[j]=mortar_rows(pairs,sfaces,mfaces,
+        sfacets=contact.sfacets
+        mfacets=contact.mfacets
+        Xs=[np.array([x_n(nn) for nn in f[0]]) for f in sfacets]
+        Xm=[np.array([x_n(nn) for nn in f[0]]) for f in mfacets]
+        pairs=find_pairs(Xs,Xm,sfacets,mfacets,
+                         [a for (a,c) in contact.node_faces[j]])
+        contact.rows_cache[j]=mortar_rows(pairs,sfacets,mfacets,
                                           contact.slave_nodes[j])
     return contact.rows_cache[j]
 
@@ -360,12 +418,15 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     dofs=lambda node: [(node-1)*ndf+d for d in range(3)]
     x=lambda node: X1[node-1,0:3]+u[dofs(node),0]
 
-    sfaces=contact.slave_faces
-    mfaces=contact.master_segments
+    sfacets=contact.sfacets
+    mfacets=contact.mfacets
     snodes=contact.slave_nodes
     sidx=contact.sidx
-    Xs=[np.array([x(nn) for nn in f]) for f in sfaces]
-    Xm=[np.array([x(nn) for nn in f]) for f in mfaces]
+    # coordinates of the facet corners (Xs, Xm) and of the face nodes (Ys, Ym)
+    Xs=[np.array([x(nn) for nn in f[0]]) for f in sfacets]
+    Xm=[np.array([x(nn) for nn in f[0]]) for f in mfacets]
+    Ys=[np.array([x(nn) for nn in f[1]]) for f in sfacets]
+    Ym=[np.array([x(nn) for nn in f[1]]) for f in mfacets]
 
     # friction: positions at the beginning of the increment (last converged
     # state u[:,1]), state and history (trial values)
@@ -380,18 +441,18 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     # nodal normals of the slave surface
     nrm=np.zeros((len(snodes),3))
     for j,nf in enumerate(contact.node_faces):
-        Xf=np.array([[Xs[a] for (a,c) in nf]])
+        Xf=[Xs[a][None] for (a,c) in nf]
         nrm[j]=nodal_normal(Xf,[c for (a,c) in nf])[0]
 
     # mortar integrals of all pairs of faces, weighted gaps, nodal areas
-    pairs=find_pairs(Xs,Xm,range(len(sfaces)))
+    pairs=find_pairs(Xs,Xm,sfacets,mfacets,range(len(sfacets)))
     A=np.zeros(len(snodes))
     d=np.zeros((len(snodes),3))
     for (a,b,D,M) in pairs:
-        for al,nn in enumerate(sfaces[a]):
+        for al,nn in enumerate(sfacets[a][0]):
             j=sidx[nn]
             A[j]+=np.sum(D[al])
-            d[j]+=M[al]@Xm[b]-D[al]@Xs[a]
+            d[j]+=M[al]@Ym[b]-D[al]@Ys[a]
 
     # weighted gaps, active set
     Amax=np.max(A) if len(A)>0 else 0.0
@@ -406,8 +467,9 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
     # forces and consistent tangent of every active slave node
     deriv={}
     for j in np.nonzero(active)[0]:
-        jpairs=[(ip,list(sfaces[a]).index(snodes[j]))
-                for ip,(a,b,D,M) in enumerate(pairs) if snodes[j] in sfaces[a]]
+        jpairs=[(ip,sfacets[a][0].index(snodes[j]))
+                for ip,(a,b,D,M) in enumerate(pairs)
+                if snodes[j] in sfacets[a][0]]
         nf=contact.node_faces[j]
 
         # friction history: traction and D, M rows of the last converged
@@ -418,7 +480,7 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             if hist is None:
                 (Dn,Mn)=old_rows(contact,j,x_n)
                 if sum(Dn.values())<=1.0e-10*Amax:
-                    (Dn,Mn)=mortar_rows(pairs,sfaces,mfaces,snodes[j])
+                    (Dn,Mn)=mortar_rows(pairs,sfacets,mfacets,snodes[j])
                 hist=(np.zeros(3),Dn,Mn)
 
         # local nodes: nodes of the pairs, of the faces of the normal and of
@@ -426,10 +488,10 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         loc={}
         for (ip,al) in jpairs:
             (a,b,D,M)=pairs[ip]
-            for nn in list(sfaces[a])+list(mfaces[b]):
+            for nn in sfacets[a][1]+mfacets[b][1]:
                 loc.setdefault(nn,len(loc))
         for (a,c) in nf:
-            for nn in sfaces[a]:
+            for nn in sfacets[a][0]:
                 loc.setdefault(nn,len(loc))
         if hist is not None:
             for nn in list(hist[1])+list(hist[2]):
@@ -443,12 +505,12 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             return E
 
         # normal and its derivative
-        Xf=np.array([Xs[a] for (a,c) in nf])
+        Xf=[Xs[a] for (a,c) in nf]
         (n,dn_f)=nodal_normal_derivative(Xf,[c for (a,c) in nf])
         dn=np.zeros((3,nl))
         for f,(a,c) in enumerate(nf):
-            for k,nn in enumerate(sfaces[a]):
-                dn[:,li(nn)]+=dn_f[:,12*f+3*k:12*f+3*k+3]
+            for k,nn in enumerate(sfacets[a][0]):
+                dn[:,li(nn)]+=dn_f[f][:,3*k:3*k+3]
 
         # mortar coefficients of the node and derivatives of d_j, A_j
         terms=[]
@@ -457,20 +519,25 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         for (ip,al) in jpairs:
             (a,b,D,M)=pairs[ip]
             if ip not in deriv:
-                deriv[ip]=mortar_pair_derivatives(Xs[a],Xm[b])
+                deriv[ip]=mortar_pair_derivatives(
+                    Xs[a],Xm[b],sfacets[a][2],mfacets[b][2])
             (D,M,dD,dM)=deriv[ip]
-            pnodes=list(sfaces[a])+list(mfaces[b])
+            # D, M depend on the corners of the facets (cnodes), the forces
+            # act on all nodes of the faces (pnodes)
+            cnodes=sfacets[a][0]+mfacets[b][0]
+            pnodes=sfacets[a][1]+mfacets[b][1]
+            ns=len(sfacets[a][1])
             pmap=np.concatenate([np.arange(3*loc[nn],3*loc[nn]+3)
-                                 for nn in pnodes])
-            for k in range(8):
+                                 for nn in cnodes])
+            for k in range(len(pnodes)):
                 nn=pnodes[k]
-                (sgn,coef,dcoef,xk)=(-1.0,D[al,k],dD[al,k],Xs[a][k]) if k<4 \
-                    else (1.0,M[al,k-4],dM[al,k-4],Xm[b][k-4])
+                (sgn,coef,dcoef,xk)=(-1.0,D[al,k],dD[al,k],Ys[a][k]) if k<ns \
+                    else (1.0,M[al,k-ns],dM[al,k-ns],Ym[b][k-ns])
                 r=li(nn)
                 terms.append((r,sgn,coef,dcoef,pmap))
                 dd[:,pmap]+=sgn*np.outer(xk,dcoef)
                 dd[:,r]+=sgn*coef*np.eye(3)
-                if k<4:
+                if k<ns:
                     dA[pmap]+=dcoef
 
         # p = -eps g/A,  g = n . d
@@ -489,7 +556,7 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             contact.slipdir[j]=t/np.linalg.norm(t) if state==SLIP else None
             contact.state[j]=state
             contact.tforce[j]=t
-            contact.hist_trial[j]=(t,)+mortar_rows(pairs,sfaces,mfaces,
+            contact.hist_trial[j]=(t,)+mortar_rows(pairs,sfacets,mfacets,
                                                    snodes[j])
 
         # forces -D_jk z (slave), M_jl z (master) and tangent K = -df/du

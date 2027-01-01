@@ -91,6 +91,10 @@ XI_TOL=1.0e-8
 XI_EXT=0.02
 
 
+# triangles of a face with 6 nodes (local nodes, same orientation)
+SUB_TRIANGLES=[(0,3,5),(3,1,4),(5,4,2),(3,4,5)]
+
+
 def linear_triangles(faces):
     # faces with 6 nodes (C3D10) -->> 4 triangles with 3 nodes (same
     # orientation), all other faces are not changed
@@ -98,7 +102,7 @@ def linear_triangles(faces):
     for f in faces:
         if len(f)==6:
             out+=[[f[i] for i in tri]
-                  for tri in [(0,3,5),(3,1,4),(5,4,2),(3,4,5)]]
+                  for tri in SUB_TRIANGLES]
         else:
             out.append(list(f))
     return out
