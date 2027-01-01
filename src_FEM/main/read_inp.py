@@ -36,8 +36,10 @@
 #             CPE4  4-node plane strain quadrilateral
 #             T3D2  2-node truss in 3d
 #             C3D8  8-node hexahedron
+#             C3D4  4-node tetrahedron (linear)
+#             C3D10 10-node tetrahedron (quadratic)
 #       different element types can be combined in one model, if they have
-#       the same dimension (T3D2 and C3D8)
+#       the same dimension (T3D2, C3D8, C3D4 and C3D10)
 #   *NSET, NSET=name [, GENERATE]       nodes / node sets  or  start,end,inc
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
@@ -55,8 +57,8 @@
 #                               optional data line: cross section area
 #                               (required for truss elements T1D2, T3D2,
 #                               not used for springs with *HERTZ)
-#                               FORMULATION (no Abaqus parameter, only CPE4
-#                               and C3D8): element routine in tensor
+#                               FORMULATION (no Abaqus parameter, not for
+#                               truss elements): element routine in tensor
 #                               notation (default) or the faster one in
 #                               Voigt notation, same results
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
@@ -108,14 +110,18 @@
 #   *SURFACE, NAME=name, TYPE=NODE      node|nset           (slave surface)
 #   (slave surface: node surface or element surface, master surface of a
 #    deformable body: element surface; 2d: node-to-segment, 3d:
-#    node-to-surface contact on bilinear faces, frictionless)
+#    node-to-surface contact on bilinear faces or triangles, the faces of
+#    C3D10 are divided into 4 triangles)
 #   *SURFACE, NAME=name, TYPE=ELEMENT   element|elset, S1..S6
 #                                       (element faces, CPE4: S1=n1-n2,
 #                                        S2=n2-n3, S3=n3-n4, S4=n4-n1,
 #                                        C3D8: S1=n1-n2-n3-n4,
 #                                        S2=n5-n8-n7-n6, S3=n1-n5-n6-n2,
 #                                        S4=n2-n6-n7-n3, S5=n3-n7-n8-n4,
-#                                        S6=n4-n8-n5-n1)
+#                                        S6=n4-n8-n5-n1,
+#                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
+#                                        S3=n2-n4-n3, S4=n3-n4-n1,
+#                                        C3D10: with the mid-side nodes)
 #   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
@@ -145,8 +151,8 @@
 #     rigid circle: [penalty,slave_nodes,'circle',center,radius,u_R,half]
 #     deformable  : [penalty,slave_nodes,'nts',master_segments]
 #     mortar (3d) : [penalty,slave_nodes,'mortar',master_faces,slave_faces]
-#                   (master segments: 2 nodes in 2d, 4 nodes in 3d with
-#                    outward normal (x3-x1)x(x4-x2))
+#                   (master segments: 2 nodes in 2d, 3 or 4 nodes in 3d,
+#                    faces: 3, 4 or 6 nodes, outward normal)
 #   (empty list if no contact pair is defined)
 #
 # Tie constraints (master-slave coupling, see tie_constraint.py):
@@ -197,6 +203,8 @@ import numpy as np
 
 from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 from src_FEM.main.pretension import split_section, TOL
+from src_FEM.main.help_functions import facet_area_vector
+from src_FEM.contact.penalty_contact_nts3d import linear_triangles
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -205,6 +213,8 @@ ELEMENT_TYPES={
     'T3D2':{'ndm':3,'nen':2,'nqp':1,'nst':15,'Element_type':3},
     'CPE4':{'ndm':2,'nen':4,'nqp':4,'nst':10,'Element_type':1},
     'C3D8':{'ndm':3,'nen':8,'nqp':8,'nst':10,'Element_type':1},
+    'C3D4':{'ndm':3,'nen':4,'nqp':1,'nst':10,'Element_type':1},
+    'C3D10':{'ndm':3,'nen':10,'nqp':4,'nst':10,'Element_type':1},
 }
 
 # truss elements: the section needs the cross section area
@@ -214,7 +224,8 @@ TRUSS_TYPES=['T1D2','T3D2']
 SPRING_TYPE=4
 # with *HERTZ, TYPE=GROOVE (contact angle follows the displacements)
 GROOVE_TYPE=5
-# Element_type of CPE4 and C3D8 with *SOLID SECTION, FORMULATION=VOIGT
+
+# Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
 VOIGT_TYPE=6
 
 # element faces (local node numbers starting at 0) for element surfaces
@@ -222,6 +233,10 @@ ELEMENT_FACES={
     'CPE4':{'S1':(0,1),'S2':(1,2),'S3':(2,3),'S4':(3,0)},
     'C3D8':{'S1':(0,1,2,3),'S2':(4,7,6,5),'S3':(0,4,5,1),
             'S4':(1,5,6,2),'S5':(2,6,7,3),'S6':(3,7,4,0)},
+    'C3D4':{'S1':(0,1,2),'S2':(0,3,1),'S3':(1,3,2),'S4':(2,3,0)},
+    # corner nodes, mid-side nodes of the edges 1-2, 2-3, 3-1 of the face
+    'C3D10':{'S1':(0,1,2,4,5,6),'S2':(0,3,1,7,8,4),
+             'S3':(1,3,2,8,9,5),'S4':(2,3,0,9,7,6)},
 }
 
 # default solver controls
@@ -988,6 +1003,8 @@ def read_inp(filename):
     nqp=[p['nqp'] for p in props]
     nst=[p['nst'] for p in props]
 
+    check_conforming(model)
+
     # pre-tension sections: cut the mesh (new nodes at the section)
     pretensions=read_pretensions(model)
 
@@ -1038,8 +1055,9 @@ def read_inp(filename):
                     else SPRING_TYPE
             elif (b.params.get('FORMULATION') or '').upper()=='VOIGT':
                 if formulation!=1:
-                    b.error('FORMULATION=VOIGT is only possible for CPE4 and '
-                            'C3D8 elements, element %i is %s' %(e,etype))
+                    b.error('FORMULATION=VOIGT is only possible for CPE4, '
+                            'C3D8, C3D4 and C3D10 elements, element %i is %s'
+                            %(e,etype))
                 formulation=VOIGT_TYPE
             if formulation not in entry:
                 if formulation in [SPRING_TYPE,GROOVE_TYPE]:
@@ -1134,6 +1152,22 @@ def read_inp(filename):
             steps)
 
 
+def check_conforming(model):
+    # C3D10 has quadratic, C3D8 and C3D4 linear edges: with common nodes the
+    # displacements have gaps between the common corner nodes
+    quad={n for (etype,cn) in model.elements.values() if etype=='C3D10'
+          for n in cn}
+    lin={n for (etype,cn) in model.elements.values()
+         if etype in ['C3D8','C3D4'] for n in cn}
+    common=quad & lin
+    if len(common)>0:
+        print('Warning: C3D10 elements share %i nodes with C3D8 or C3D4 '
+              'elements: the quadratic and linear displacements do not fit '
+              'together between the common nodes (gaps, wrong stresses at '
+              'the interface). Separate nodes and a *TIE are recommended\n'
+              %len(common))
+
+
 def read_pretensions(model):
     # node numbers are still the labels of the input file
     pretensions=[]
@@ -1153,6 +1187,8 @@ def read_pretensions(model):
             b.error('NODE %i: no *BOUNDARY or *CLOAD possible, use '
                     '*BOLT LOAD' %n)
         nodes.add(n)
+        if c['surface'] in model.element_surfaces:
+            check_faces(model,c['surface'])
         (pairs,normal)=split_section(model,c,ELEMENT_FACES)
         pretensions.append({'name':c['name'],'node':n,'pairs':pairs,
                             'normal':normal,'force':c['force'],
@@ -1344,15 +1380,23 @@ def read_couplings(model,node_id,ndm):
     return couplings
 
 
+def check_faces(model,name):
+    # stop, if a used element surface has faces which are not available
+    (faces,bs)=model.element_surfaces[name]
+    for (e,face,ls) in faces:
+        etype=model.elements[e][0]
+        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
+            bs.error('face %s of element type %s not supported'
+                     %(face,etype),ls)
+
+
 def surface_facets(model,name,node_id,block,line):
     # element surface -->> list of facets (internal node numbers)
+    check_faces(model,name)
     (faces,bs)=model.element_surfaces[name]
     facets=[]
     for (e,face,ls) in faces:
         etype,cn=model.elements[e]
-        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
-            bs.error('face %s of element type %s not supported'
-                     %(face,etype),ls)
         facets.append([node_id[cn[ii]] for ii in ELEMENT_FACES[etype][face]])
     return facets
 
@@ -1443,22 +1487,22 @@ def read_contact(filename,model,node_id,ndm):
 
 def oriented_faces(model,name,node_id):
     # element surface -->> faces (internal node numbers); 3d faces are
-    # ordered such that the normal (x3-x1)x(x4-x2) points out of the element
+    # ordered such that the normal (right-hand rule) points out of the element
+    check_faces(model,name)
     (faces,bs)=model.element_surfaces[name]
     segments=[]
     for (e,face,ls) in faces:
         etype,cn=model.elements[e]
-        if etype not in ELEMENT_FACES or face not in ELEMENT_FACES[etype]:
-            bs.error('face %s of element type %s not supported'
-                     %(face,etype),ls)
         loc=ELEMENT_FACES[etype][face]
         seg=[node_id[cn[i]] for i in loc]
-        if len(loc)==4:
+        if len(loc)>2:
             Xe=np.array([model.nodes[n][:3] for n in cn],dtype=float)
             Xf=Xe[list(loc)]
-            nf=np.cross(Xf[2]-Xf[0],Xf[3]-Xf[1])
+            nf=facet_area_vector(Xf)
             if np.dot(nf,Xf.mean(axis=0)-Xe.mean(axis=0))<0.0:
-                seg=[seg[0],seg[3],seg[2],seg[1]]
+                # reversed order, the first node remains
+                order={3:[0,2,1],4:[0,3,2,1],6:[0,2,1,5,4,3]}[len(loc)]
+                seg=[seg[ii] for ii in order]
         segments.append(seg)
     return segments
 
@@ -1510,7 +1554,7 @@ def read_contact_pair(filename,model,node_id,ndm,penalty,slave,master,b,l,
                     rs['radius'],u_R,half]
 
     if master in model.element_surfaces:
-        return [penalty,slave_nodes,'nts',
-                oriented_faces(model,master,node_id)]
+        return [penalty,slave_nodes,'nts',linear_triangles(
+                oriented_faces(model,master,node_id))]
 
     b.error('master surface %s not defined' %master,l)

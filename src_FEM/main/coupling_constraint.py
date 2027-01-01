@@ -60,6 +60,8 @@
 import numpy as np
 import sys
 
+from src_FEM.main.help_functions import facet_area_vector
+
 
 # abaqus dof numbers of translations and rotations
 def translation_dofs(ndm):
@@ -125,7 +127,9 @@ def dof_name(gdof, ndf, nnp, rotdofs=None):
 # weights of the coupling nodes (distributing coupling)
 ###############################################################################
 def tributary_areas(X1, ndm, nodes, facets):
-    # tributary area (2d: length) of the nodes on the element surface
+    # tributary area (2d: length) of the nodes on the element surface,
+    # A_i = int N_i dA (nodal forces of a constant pressure): equal parts,
+    # triangle with 6 nodes (C3D10): corners 0, mid-side nodes 1/3
     if facets is None:
         return np.ones(len(nodes))
     idx = {n: ii for ii, n in enumerate(nodes)}
@@ -135,10 +139,11 @@ def tributary_areas(X1, ndm, nodes, facets):
         if len(f) == 2:
             area = np.linalg.norm(Xf[1]-Xf[0])
         else:
-            area = 0.5*np.linalg.norm(np.cross(Xf[2]-Xf[0], Xf[3]-Xf[1]))
-        for n in f:
+            area = np.linalg.norm(facet_area_vector(Xf))
+        loaded = f[3:] if len(f) == 6 else f
+        for n in loaded:
             if n in idx:
-                A[idx[n]] += area/len(f)
+                A[idx[n]] += area/len(loaded)
     return A
 
 

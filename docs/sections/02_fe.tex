@@ -19,6 +19,8 @@ T1D2 (truss) & 1 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
 T3D2 (truss or spring in 3D, see README) & 3 & 2 & $\tfrac12(1\pm\xi)$ & 1\\
 CPE4 (plane strain) & 2 & 4 & $\tfrac14(1+\xi_A\xi)(1+\eta_A\eta)$ & $4=2\times2$\\
 C3D8 (hexahedron) & 3 & 8 & $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$ & $8=2\times2\times2$\\
+C3D4 (linear tetrahedron) & 3 & 4 & $L_A$ & 1\\
+C3D10 (quadratic tetrahedron) & 3 & 10 & corners $L_A(2L_A-1)$, edges $4L_AL_B$ & 4\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -26,6 +28,12 @@ C3D8 (hexahedron) & 3 & 8 & $\tfrac18(1+\xi_A\xi)(1+\eta_A\eta)(1+\zeta_A\zeta)$
 Node order in the parent element: counter-clockwise
 $(-1,-1),(1,-1),(1,1),(-1,1)$; for the hexahedron first the bottom
 ($\zeta=-1$), then the top face.
+
+The tetrahedra use the volume coordinates $L_1=1-\xi-\eta-\zeta$, $L_2=\xi$,
+$L_3=\eta$, $L_4=\zeta$ with $\xi,\eta,\zeta\ge0$ and $\xi+\eta+\zeta\le1$
+(instead of $[-1,1]^3$); the weights of the Gauss points sum up to the volume
+$1/6$. Mid-side nodes of C3D10: 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4 (as in
+Abaqus and VTK).
 
 \code{shape\_function(ndm,nen,xi)} is the only definition of the shape
 functions. It is used by the elements, the 3D contact and the ties, for one or
@@ -88,7 +96,7 @@ Local dof order: $[u_{1,1},u_{1,2},\dots,u_{2,1},\dots]$, i.e.\ index
 
 \subsubsection{Implementation in tensor and in Voigt notation}\label{sec:voigt}
 
-The element routine for CPE4 and C3D8 exists in two versions, which are
+The element routine for CPE4, C3D8, C3D4 and C3D10 exists in two versions, which are
 selected per section with the parameter \code{FORMULATION} of
 \code{*SOLID SECTION}:
 
@@ -440,7 +448,7 @@ path, not the solution:
 
 \begin{itemize}
 \item \textbf{node-to-surface:} every slave node is projected onto the master
-  line or surface (line: closed form; bilinear quadrilateral: Newton
+  line or surface (line and plane triangle: closed form; bilinear quadrilateral: Newton
   iteration for $\min\tfrac12\norm{\ve x(\xi,\eta)-\ve p}^2$):
   \begin{equation}
     \ve u_s=\sum_a N_a(\xi_p)\,\ve u_a.
@@ -453,9 +461,18 @@ path, not the solution:
     \ve C=\ve D^{-1}\ve M.
   \end{equation}
   The integration is segment-based over the overlap of slave and master
-  facets (3D: Sutherland--Hodgman clipping of the quadrilaterals in the
+  facets (3D: Sutherland--Hodgman clipping of the quadrilaterals or triangles in the
   auxiliary plane of the slave facet, triangulation, 7-point rule). Hence the
-  formulation passes the patch test also for non-matching meshes.
+  formulation passes the patch test also for non-matching meshes, also with
+  different faces: C3D8 (4 nodes), C3D4 (3 nodes), C3D10 (6 nodes, straight edges).
+  Nodes $f$ of the slave facets which are not tied here (slave nodes of another
+  tie, nodes of the master surface) keep their displacement and get their part of
+  $\ve D$ on the right-hand side:
+  $\ve D_{ss}\ve u_s=\ve M\ve u_m-\ve D_{sf}\ve u_f$.
+  Their weight functions are distributed to the tied neighbours in equal parts,
+  $W_s=N_s+\sum_f c_{fs}N_f$ with $\sum_s c_{fs}=1$ ($W_s$ replaces $N_i^s$ in
+  $\ve D$, $\ve M$). The sum of the weights remains 1, and the patch test is passed
+  in this case as well.
 \end{itemize}
 \code{ADJUST=YES} moves the slave nodes onto the master surface; nodes outside
 the position tolerance (default 5\,\% of the facet size) are not tied.
@@ -472,7 +489,8 @@ the position tolerance (default 5\,\% of the facet size) are not tied.
   \end{equation}
   Weights $w_i=A_i\,f(r_i/r_0)$ with tributary area $A_i$ and
   $f\in\{1,\ 1-x,\ 1-x^2,\ 1-3x^2+2x^3\}$ (UNIFORM, LINEAR, QUADRATIC, CUBIC),
-  normalized afterwards. In 2D only the rotation about $z$ is used;
+  normalized afterwards (C3D10 faces: corner nodes $A_i=0$, mid-side nodes $1/3$ of
+  the face area, as for a constant pressure). In 2D only the rotation about $z$ is used;
   $\ve J^{-1}$ is a pseudo-inverse, undefined rotations (all nodes on one line)
   lead to an error message.
 \end{itemize}

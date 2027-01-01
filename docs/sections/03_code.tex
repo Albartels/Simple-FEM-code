@@ -76,8 +76,8 @@ Paths are given relative to \pos{src_FEM/}.
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:23}\\
-Shape functions $N_A$, $\partial N_A/\partial\xi$ (corner coordinates l.\,72) & \ref{sec:iso} & \pos{element/ansatz_function.py:85}\\
+Gauss points and weights & \ref{sec:gauss} & \pos{element/ansatz_function.py:28}\\
+Shape functions $N_A$, $\partial N_A/\partial\xi$ (corner coordinates l.\,95) & \ref{sec:iso} & \pos{element/ansatz_function.py:137}\\
 Lamé constants $\mu,\lambda$ & \ref{sec:mat} & \pos{element/hook_material.py:26-28}\\
 $\te\sigma=2\mu\te\varepsilon+\lambda\tr\te\varepsilon\,\ve I$ & \ref{sec:mat} & \pos{element/hook_material.py:33}\\
 $\Cbb_{ijkl}$ & \ref{sec:mat} & \pos{element/hook_material.py:34-35}\\
@@ -90,7 +90,7 @@ Averaged stress, volume (\code{statVar}) & \ref{sec:elem} & \pos{element/element
 $\ve f^{vol}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:95}\\
 $\ve f^{int}_{e,A}$ & \ref{sec:elem} & \pos{element/element_linear_elastic.py:96-97}\\
 $K_{e,AiBj}=\int N_{A,k}\Cbb_{ikjl}N_{B,l}\dd V$ (\code{Ke4}, \code{einsum}) & \ref{sec:elem} & \pos{element/element_linear_elastic.py:22}, \pos{:102-103}\\
-Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/ansatz_function.py:114-126}\\
+Voigt: $\ve B$ & \ref{sec:elem} & \pos{element/ansatz_function.py:170-182}\\
 Voigt: $\te\varepsilon=\ve B\ve u_e$, material call & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:60}\\
 Voigt: $\ve f^{vol}_e$, $\ve f^{int}_e$, $\ve K_e=\int\ve B^T\hat{\Cbb}\ve B\dd V$ & \ref{sec:elem} & \pos{element/element_linear_elastic_voigt.py:64-66}\\
 Voigt: $\hat{\Cbb}$, $\hat{\te\sigma}=\hat{\Cbb}\hat{\te\varepsilon}$ & \ref{sec:elem} & \pos{element/hook_material_voigt.py:23-25}\\
@@ -107,7 +107,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:203-208}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:211-218}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:65-68}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:86-105}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:32-95}\\
@@ -158,27 +158,27 @@ Step length $\alpha$ & \ref{sec:stab} & \pos{contact/friction.py:190-197}\\
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Shape functions line / quadrilateral of the master facets & \ref{sec:iso}/\ref{sec:elim} & \pos{element/ansatz_function.py:85}\\
-Projection onto line / quadrilateral (Newton) & \ref{sec:elim} & \pos{main/tie_constraint.py:69}, \pos{:80}\\
-Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:110-121}\\
-Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:130}\\
-node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:163}\\
-Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:193}\\
-Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:219}\\
-Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,308) & \ref{sec:elim} & \pos{main/tie_constraint.py:263-315}\\
-Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:321}\\
-Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:440-487}\\
-Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:501-509}\\
-$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:516-530}\\
-Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:538}\\
-$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:548}\\
-Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:558}\\
-Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:78}\\
-Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:88}\\
-Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:127}, \pos{:145}\\
-RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:248}\\
-RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:271-296}\\
-RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupling_constraint.py:304-325}\\
+Shape functions line / quadrilateral of the master facets & \ref{sec:iso}/\ref{sec:elim} & \pos{element/ansatz_function.py:137}\\
+Projection onto line / quadrilateral (Newton) / triangle & \ref{sec:elim} & \pos{main/tie_constraint.py:73}, \pos{:84}, \pos{:110}\\
+Mortar integration rules & \ref{sec:gauss} & \pos{main/tie_constraint.py:162-173}\\
+Clipping (Sutherland--Hodgman) & \ref{sec:elim} & \pos{main/tie_constraint.py:182}\\
+node-to-surface: $\ve u_s=\sum N_a\ve u_a$ & \ref{sec:elim} & \pos{main/tie_constraint.py:215}\\
+Mortar line: $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:251}\\
+Mortar surface: overlap, triangulation, $\ve D_e$, $\ve M_e$ & \ref{sec:elim} & \pos{main/tie_constraint.py:277}\\
+Assembly of $\ve D,\ve M$; $\ve C=\ve D^{-1}\ve M$ (l.\,385) & \ref{sec:elim} & \pos{main/tie_constraint.py:322-402}\\
+Tie preprocessing (tolerance, slave selection) & \ref{sec:elim} & \pos{main/tie_constraint.py:408}\\
+Matrix $\ve A$, rules for Dirichlet conflicts & \ref{sec:elim} & \pos{main/tie_constraint.py:535-582}\\
+Resolving chains $\ve T\leftarrow\ve A\ve T$ & \ref{sec:elim} & \pos{main/tie_constraint.py:596-604}\\
+$\ve T$, $\ve T_F$, $\ve T_s$ & \ref{sec:elim} & \pos{main/tie_constraint.py:611-625}\\
+Reaction forces $-(\ve T^T\ve R)_D$ & \ref{sec:elim} & \pos{main/tie_constraint.py:633}\\
+$\ve u_s=\ve T_s\ve u_I$ & \ref{sec:elim} & \pos{main/tie_constraint.py:643}\\
+Constraint forces & \ref{sec:elim} & \pos{main/tie_constraint.py:653}\\
+Cross product matrix $[\ve r]_\times$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:80}\\
+Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{main/coupling_constraint.py:90}\\
+Tributary areas $A_i$, weight function $f$ & \ref{sec:elim} & \pos{main/coupling_constraint.py:129}, \pos{:150}\\
+RBE2: $\ve u_i=\ve u_R-[\ve r_i]_\times\te\theta_R$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:253}\\
+RBE3: $\ve X_c$, $\ve J$, $\ve J^{-1}$, $\ve G_i$ & \ref{sec:constr}/\ref{sec:elim} & \pos{main/coupling_constraint.py:276-301}\\
+RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupling_constraint.py:309-330}\\
 \bottomrule
 \end{longtable}
 
@@ -202,7 +202,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   \code{master\_segments}), friction (\code{mu}, \code{eps\_T}, \code{hist},
   \code{hist\_trial}, \code{slipdir}, \code{lambda\_n}) and output (\code{gap},
   \code{nactive}, \code{state}, \code{tforce}, \code{fcont}).
-\item \code{tie} (\pos{tie_constraint.py:516}): \code{T}, \code{TF}, \code{Ts},
+\item \code{tie} (\pos{tie_constraint.py:611}): \code{T}, \code{TF}, \code{Ts},
   \code{slaveDofs}, \code{indepDofs}, \code{freeIndepDofs}, \code{tieDofs}.
 \end{itemize}
 
@@ -216,13 +216,13 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:49-95}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:203}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:211}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
   done in \pos{FEM.py:444-445}.
 \end{enumerate}
 
-For a new material law of CPE4 and C3D8 without history variables, the element
+For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of
 \pos{hook_material(tdm,mat_parameter,eps)}, which returns \code{(sig, EE)}, and
 call it in the element routine instead of \code{hook\_material}. Start in tensor

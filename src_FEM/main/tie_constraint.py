@@ -6,7 +6,9 @@
 # couplings, see coupling_constraint.py).
 #
 # The slave nodes are coupled to a master line (2-noded segments, 2d or 3d)
-# or to a master surface (4-noded bilinear faces, 3d):
+# or to a master surface (3d). Faces of slave and master surface: 4 nodes
+# (bilinear, C3D8), 3 nodes (C3D4) or 6 nodes (quadratic triangle with
+# straight edges, C3D10); different faces can be combined:
 #
 #       u_s = C u_m
 #
@@ -55,7 +57,9 @@ import numpy as np
 import scipy.sparse as sp
 import sys
 
-from src_FEM.element.ansatz_function import shape_function, D2N_QUAD
+from src_FEM.element.ansatz_function import shape_function, D2N_QUAD, \
+    TRI_EDGES
+from src_FEM.main.help_functions import facet_area_vector
 
 
 # struct for the transformation data
@@ -101,6 +105,54 @@ def project_on_quad(p, Xm, maxiter=25, tol=1.0e-12):
     N, dN = shape_function(2, 4, q)
     xp = N.dot(Xm)
     return N, q, xp, np.linalg.norm(p-xp)
+
+
+def project_on_triangle(p, Xm):
+    # Xm: [3 x 3] or [6 x 3] coordinates of the face nodes (plane triangle
+    # with straight edges: the corner nodes define the geometry)
+    # closest point of the triangle, closed form
+    a = np.array([Xm[1]-Xm[0], Xm[2]-Xm[0]])
+    q = np.linalg.solve(a.dot(a.T), a.dot(p-Xm[0]))
+    if min(q[0], q[1], 1.0-q[0]-q[1]) < 0.0:
+        # projection outside of the face: closest point of the three edges
+        corner = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+        best = None
+        for i, j in TRI_EDGES:
+            d = Xm[j]-Xm[i]
+            t = min(max(np.dot(p-Xm[i], d)/np.dot(d, d), 0.0), 1.0)
+            dist = np.linalg.norm(p-Xm[i]-t*d)
+            if best is None or dist < best:
+                best = dist
+                q = corner[i]+t*(corner[j]-corner[i])
+    N, _ = shape_function(2, len(Xm), q)
+    xp = Xm[0]+q.dot(a)
+    return N, q, xp, np.linalg.norm(p-xp)
+
+
+def project_on_face(p, Xm):
+    # 3d face with 4 nodes (quadrilateral), 3 or 6 nodes (triangle)
+    return project_on_quad(p, Xm) if len(Xm) == 4 else \
+        project_on_triangle(p, Xm)
+
+
+def face_corners(X):
+    # coordinates of the corner nodes (without mid-side nodes)
+    return X[:3] if len(X) == 6 else X
+
+
+def check_straight(X1, faces, name):
+    # faces with 6 nodes: the mid-side nodes have to be in the middle of
+    # straight edges (tolerance: 0.1% of the edge length)
+    for f in faces:
+        if len(f) != 6:
+            continue
+        X = X1[f-1]
+        for k, (i, j) in enumerate(TRI_EDGES):
+            d = np.linalg.norm(X[3+k]-0.5*(X[i]+X[j]))
+            if d > 1.0e-3*np.linalg.norm(X[j]-X[i]):
+                sys.exit('Error: tie %s: node %i is not in the middle of the '
+                         'straight edge %i-%i (curved faces of C3D10 elements '
+                         'are not supported)' % (name, f[3+k], f[i], f[j]))
 
 
 ###############################################################################
@@ -186,6 +238,12 @@ def coupling_node_to_surface(X1, ndm, master, slave_nodes, project, postol,
 # coupling coefficients: surface-to-surface (mortar method)
 #   D_ij = int_overlap N^s_i N^s_j dA,   M_ik = int_overlap N^s_i N^m_k dA
 #   D u_s = M u_m   ->   u_s = D^{-1} M u_m = C u_m
+# Nodes f of the slave faces which are not tied here (slave nodes of another
+# tie or nodes of the master surface) keep their own displacement:
+#   D_ss u_s = M u_m - D_sf u_f
+# They have no equation (weight function) of their own here. Their weight is
+# distributed to the tied neighbours (equal parts), W_s = N_s + sum_f c_fs N_f:
+# the sum of the weights is 1 and a constant traction is transferred exactly.
 # Integration over the overlap of slave and master segments/faces
 # (segment-based integration), therefore constant stresses are transferred
 # exactly across non-matching meshes (patch test).
@@ -216,20 +274,21 @@ def mortar_line(Xs, Xm, ndm, postol):
     return D, M
 
 
-def mortar_quad(Xs, Xm, postol):
+def mortar_face(Xs, Xm, postol):
     # contributions of one slave face Xs and one master face Xm (3d)
-    # returns D [4x4], M [4x4] or None (no overlap)
+    # with ns and nm nodes (3, 4 or 6)
+    # returns D [ns x ns], M [ns x nm] or None (no overlap)
     # auxiliary plane of the slave face
     c = np.mean(Xs, axis=0)
-    n = np.cross(Xs[2]-Xs[0], Xs[3]-Xs[1])
+    n = facet_area_vector(Xs)
     n /= np.linalg.norm(n)
     e1 = Xs[1]-Xs[0]
     e1 -= np.dot(e1, n)*n
     e1 /= np.linalg.norm(e1)
     e2 = np.cross(n, e1)
     to2d = lambda X: np.array([[np.dot(x-c, e1), np.dot(x-c, e2)] for x in X])
-    Ps = to2d(Xs)
-    Pm = to2d(Xm)
+    Ps = to2d(face_corners(Xs))
+    Pm = to2d(face_corners(Xm))
     if polygon_area(Ps) < 0.0:
         Ps = Ps[::-1]
     if polygon_area(Pm) < 0.0:
@@ -238,8 +297,8 @@ def mortar_quad(Xs, Xm, postol):
     P = clip_polygon(Pm, Ps)
     if len(P) < 3 or polygon_area(P) <= 1.0e-14*abs(polygon_area(Ps)):
         return None
-    D = np.zeros((4, 4))
-    M = np.zeros((4, 4))
+    D = np.zeros((len(Xs), len(Xs)))
+    M = np.zeros((len(Xs), len(Xm)))
     # triangulation of the (convex) overlap polygon around its center
     pc = np.mean(P, axis=0)
     for ii in range(len(P)):
@@ -250,8 +309,8 @@ def mortar_quad(Xs, Xm, postol):
         for g, w in zip(GP_TRI, GW_TRI):
             p2 = T3[0]+g[0]*(T3[1]-T3[0])+g[1]*(T3[2]-T3[0])
             x = c+p2[0]*e1+p2[1]*e2
-            Ns, qs, xs, ds = project_on_quad(x, Xs)
-            Nm, qm, xm, dm = project_on_quad(x, Xm)
+            Ns, qs, xs, ds = project_on_face(x, Xs)
+            Nm, qm, xm, dm = project_on_face(x, Xm)
             if dm > postol+ds:
                 return None
             dA = w*At
@@ -264,16 +323,21 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
                                 slave_nodes, postol, adjust, name):
     # returns {slave_node: (master_nodes, coefficients)}
     if adjust:
-        project = project_on_line if ttype == 'line' else project_on_quad
+        project = project_on_line if ttype == 'line' else project_on_face
         coupling_node_to_surface(X1, ndm, master, slave_nodes, project,
                                  postol, True, name)
+    if ttype == 'surface':
+        check_straight(X1, slave_ent, name)
 
     snodes = list(slave_nodes)
-    mnodes = sorted(set(master.flatten()))
-    sidx = {s: ii for ii, s in enumerate(snodes)}
+    mnodes = sorted({n for m in master for n in m})
     midx = {m: ii for ii, m in enumerate(mnodes)}
-    D = np.zeros((len(snodes), len(snodes)))
-    M = np.zeros((len(snodes), len(mnodes)))
+    # all nodes of the slave faces: first the tied, then the fixed nodes
+    fixed = sorted({n for f in slave_ent for n in f}-set(snodes))
+    ns = len(snodes)
+    aidx = {n: ii for ii, n in enumerate(snodes+fixed)}
+    D = np.zeros((len(aidx), len(aidx)))
+    M = np.zeros((len(aidx), len(mnodes)))
 
     for se in slave_ent:
         Xs = X1[se-1, :ndm]
@@ -282,18 +346,31 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
             if ttype == 'line':
                 res = mortar_line(Xs, Xm, ndm, postol)
             else:
-                res = mortar_quad(Xs, Xm, postol)
+                res = mortar_face(Xs, Xm, postol)
             if res is None:
                 continue
             De, Me = res
-            for a, sa in enumerate(se):
-                if sa not in sidx:
-                    continue
-                for b, sb in enumerate(se):
-                    if sb in sidx:
-                        D[sidx[sa], sidx[sb]] += De[a, b]
-                for k, mk in enumerate(me):
-                    M[sidx[sa], midx[mk]] += Me[a, k]
+            sa = [aidx[n] for n in se]
+            D[np.ix_(sa, sa)] += De
+            M[np.ix_(sa, [midx[n] for n in me])] += Me
+
+    # fixed nodes: weight to the tied neighbours (with overlap), columns of D
+    # to the right-hand side (additional master nodes)
+    if len(fixed) > 0:
+        overlap = np.diag(D) > 1.0e-10*np.max(np.abs(np.diag(D)))
+        for n in fixed:
+            nb = sorted({aidx[k] for f in slave_ent if n in f for k in f
+                         if aidx[k] < ns and overlap[aidx[k]]})
+            if len(nb) > 0:
+                D[nb] += D[aidx[n]]/len(nb)
+                M[nb] += M[aidx[n]]/len(nb)
+        M = np.hstack([M, np.zeros((len(aidx), len(fixed)))])
+        for k, n in enumerate(fixed):
+            # (master nodes have a column already, the new one remains zero)
+            M[:, midx.get(n, len(mnodes)+k)] -= D[:, ns+k]
+        mnodes = mnodes+fixed
+    D = D[:ns, :ns]
+    M = M[:ns]
 
     # slave nodes without overlap to the master are not tied
     dmax = np.max(np.abs(np.diag(D))) if len(snodes) > 0 else 0.0
@@ -306,6 +383,16 @@ def coupling_surface_to_surface(X1, ndm, ttype, master, slave_ent,
         return {}
 
     C = np.linalg.solve(D[np.ix_(active, active)], M[active, :])
+
+    # a translation of the master has to be reproduced: sum_k C_ik = 1
+    err = np.abs(np.sum(C, axis=1)-1.0)
+    wrong = [snodes[ii] for row, ii in enumerate(active) if err[row] > 1.0e-6]
+    if len(wrong) > 0:
+        print('Warning: tie %s: wrong coupling coefficients of %i slave nodes '
+              '(e.g. node %i, maximum error %8.2E), the results at the tie are '
+              'not reliable. Possible reason: very small overlap of slave and '
+              'master faces at the edge of the master surface'
+              % (name, len(wrong), wrong[0], np.max(err)))
 
     coupling = {}
     for row, ii in enumerate(active):
@@ -337,29 +424,36 @@ def tie_preprocessing(ties, X1, ndm, ndf):
         name = tie.get('name', 'tie_'+str(it+1))
         ttype = tie.get('type', 'surface')
         formulation = tie.get('formulation', 'node_to_surface')
-        master = np.atleast_2d(np.array(tie['master'], dtype=int))
-        slave = np.array(tie['slave'], dtype=int)
+        # lists of faces, the number of nodes can be different
+        # (node_to_surface: the slave can also be a list of nodes)
+        master = [np.array(m, dtype=int) for m in tie['master']]
+        slave = [np.atleast_1d(np.array(s, dtype=int)) for s in tie['slave']]
         adjust = tie.get('adjust', False)
         dofs = tie.get('dofs', None)
         if dofs is None:
             dofs = list(range(1, ndf+1))
 
         if ttype == 'line':
-            nme = 2
-            if master.shape[1] != nme:
+            nme = [2]
+            if any(len(m) not in nme for m in master):
                 sys.exit('Tie '+name+': line master needs 2-noded segments')
             project = project_on_line
             # typical size: segment length
             hsize = np.mean([np.linalg.norm(X1[m[1]-1]-X1[m[0]-1])
                              for m in master])
         elif ttype == 'surface':
-            nme = 4
-            if ndm != 3 or master.shape[1] != nme:
-                sys.exit('Tie '+name+': surface master needs 4-noded faces'
-                         ' in 3d')
-            project = project_on_quad
-            # typical size: face diagonal (as in Abaqus)
+            nme = [3, 4, 6]
+            if ndm != 3 or any(len(m) not in nme for m in master):
+                sys.exit('Tie '+name+': surface master needs faces with 3, 4'
+                         ' or 6 nodes in 3d')
+            check_straight(X1, master, name)
+            project = project_on_face
+            # typical size: face diagonal (as in Abaqus), triangle: longest
+            # edge
             hsize = np.mean([np.linalg.norm(X1[m[2]-1]-X1[m[0]-1])
+                             if len(m) == 4 else
+                             max(np.linalg.norm(X1[m[j]-1]-X1[m[i]-1])
+                                 for i, j in TRI_EDGES)
                              for m in master])
         else:
             sys.exit('Tie '+name+': unknown type '+str(ttype))
@@ -370,9 +464,9 @@ def tie_preprocessing(ties, X1, ndm, ndf):
 
         # slave nodes: nodes of the master entity or already slaved nodes
         # are excluded
-        master_nodes = set(master.flatten())
+        master_nodes = {n for m in master for n in m}
         slave_nodes = []
-        for s in np.unique(slave.flatten()):
+        for s in np.unique(np.concatenate(slave)):
             if s in master_nodes:
                 continue
             if s in slaved_nodes:
@@ -385,9 +479,10 @@ def tie_preprocessing(ties, X1, ndm, ndf):
             coupling = coupling_node_to_surface(X1, ndm, master, slave_nodes,
                                                 project, postol, adjust, name)
         elif formulation == 'surface_to_surface':
-            if slave.ndim != 2 or slave.shape[1] != nme:
+            if any(len(s) not in nme for s in slave):
                 sys.exit('Tie '+name+': surface_to_surface needs slave '
-                         'segments/faces with %i nodes' % nme)
+                         'segments/faces with %s nodes'
+                         % ' or '.join(map(str, nme)))
             coupling = coupling_surface_to_surface(X1, ndm, ttype, master,
                                                    slave, slave_nodes,
                                                    postol, adjust, name)

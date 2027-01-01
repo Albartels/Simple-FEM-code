@@ -43,7 +43,7 @@ def element_linear_elastic(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
     
     #start_gauss=time.time()
     # gauss points for complete element
-    w1,q1=gaussintegrationdata(ndm,nqp)
+    w1,q1=gaussintegrationdata(ndm,nen,nqp)
     
     # shape functions for whole element
     shp,dshp=shape_function(ndm,nen,q1) # shp[q,a], dshp[q,a,i]

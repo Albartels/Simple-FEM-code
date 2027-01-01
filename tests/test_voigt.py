@@ -102,7 +102,7 @@ def test_model_with_both_formulations(tmp_path, name):
 
 @pytest.mark.parametrize('name, form, match', [
     ('tie_3d', 'MATRIX', 'not supported'),
-    ('truss_3d', 'VOIGT', 'only possible for CPE4 and C3D8')])
+    ('truss_3d', 'VOIGT', 'only possible for CPE4, C3D8')])
 def test_input_errors(tmp_path, name, form, match):
     with open(os.path.join(EXAMPLES, name+'.inp')) as f:
         text = re.sub(r'(\*SOLID SECTION[^\n]*)', r'\1, FORMULATION='+form,

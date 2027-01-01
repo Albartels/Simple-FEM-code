@@ -4,7 +4,11 @@ Analysis of the difficulties and implementation plan for Simple-FEM-code.
 Status: `T3D2` is implemented and can be combined with `C3D8`. For this purpose A1-A6, C1, E1, E2 and the type `T3D2` of step 3 are done.
 In addition, the force law `*HERTZ` is available for `T3D2` (nonlinear spring, e.g. as replacement of balls, see README).
 B2 is done as well, and `shape_function` is now also used by the 3D contact and the ties.
-Open are B1 and B3 in `gaussintegrationdata` (only necessary for triangle, tetrahedron and wedge) and the steps 2, 4, 5, 6.
+B1 and B3 are done: `gaussintegrationdata(ndm,nen,nqp)` selects the rule by the element shape. `C3D4` (step 4) and
+in addition `C3D10` are implemented and can be combined with `C3D8` (`C3D10` only with a warning: not conforming).
+Step 5 (D1-D3: orientation, couplings, ties) is done for faces with 3 and 6 nodes, as well as pre-tension sections.
+Step 6 (D4, D5: node-to-surface and mortar contact) is done as well.
+Open are the steps 2 and 4 (only `C3D6`).
 Sections 1 and 2 describe the state before the change.
 
 ## 1. Summary

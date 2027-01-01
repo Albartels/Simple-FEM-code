@@ -43,7 +43,7 @@ def element_truss(e,ndm,ndf,nen,nqp,nst,mat,b_vec,Xe,ue,statVar,statVar0):
     ue=ue[0:ndm,0:nen]
 
     # Gauss points and shape functions of the 1d line element
-    w1,q1=gaussintegrationdata(1,nqp)
+    w1,q1=gaussintegrationdata(1,nen,nqp)
     shp,dshp=shape_function(1,nen,q1)
 
     totdV=0.0

@@ -30,7 +30,7 @@ The original section nodes stay on side B. Boundary conditions at section nodes 
     *BOLT LOAD, TIGHTENING TIME=1.0
     BOLT1, 7000.
 
-* `SURFACE`: element surface with the faces on one side of the cut. It has to be plane and has to cut the bolt completely (both is checked).
+* `SURFACE`: element surface with the faces on one side of the cut. It has to be plane and has to cut the bolt completely (both is checked). Possible for `CPE4`, `C3D8`, `C3D4` and `C3D10`; the elements on both sides need the same faces (not `C3D8` on one side and tetrahedra on the other).
 * `NODE`: a node which is not part of the mesh. Its dof 1 is `delta`, dofs 2 and 3 are fixed automatically.
 * The preload is independent of the load curve. With one step the amplitude of the operating load has to be zero until the tightening time, e.g. `0., 0., 1., 0., 2., 1.` Without amplitude: tightening with `*BOLT LOAD` in the first step and `*CLOAD` in the second step.
 * The tightening time has to be a multiple of the time increment. It is the time of the step with `*BOLT LOAD`, the bolt stays locked in the following steps. Several bolts can have different tightening times or be tightened in different steps.

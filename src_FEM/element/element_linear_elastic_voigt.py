@@ -41,7 +41,7 @@ def element_linear_elastic_voigt(e,ndm,ndf,nen,nqp,nst,mat,b_vec,
     Xe=np.asarray(Xe,dtype=float)
 
     # gauss points and shape functions for complete element
-    w1,q1=gaussintegrationdata(ndm,nqp)
+    w1,q1=gaussintegrationdata(ndm,nen,nqp)
     shp,dshp=shape_function(ndm,nen,q1)
 
     for q in range(nqp):
