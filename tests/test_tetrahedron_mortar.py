@@ -199,11 +199,18 @@ def test_full_slip(tmp_path, master, slave):
     assert f.sum(axis=0) == pytest.approx(np.zeros(3), abs=1e-9)
 
 
-def test_example(tmp_path):
-    fn = os.path.join(ROOT, 'examples', 'contact_mortar_tet10_3d.inp')
+@pytest.mark.parametrize('name,nactive,force', [
+    ('contact_mortar_tet10_3d', 33, 32.67),
+    ('contact_mortar_tet10_block_3d', 121, 32.49)])
+def test_example(tmp_path, name, nactive, force):
+    # block of C3D8 (3 nodes close to the corners are open) or C3D10: nearly
+    # the same contact force
+    fn = os.path.join(ROOT, 'examples', name+'.inp')
     res, out = run(tmp_path, open(fn).read())
     c = res['contacts'][0]
-    assert res['cutbacks'] == 0 and c.type == 'mortar' and c.nactive == 36
+    assert res['cutbacks'] == 0 and c.type == 'mortar'
+    assert c.nactive == nactive
+    assert c.area @ c.pressure == pytest.approx(force, rel=1e-3)
     f = res['fcont'].reshape(-1, 3)
     assert f.sum(axis=0) == pytest.approx(np.zeros(3), abs=1e-8)
     assert_quadratic(out)

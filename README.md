@@ -131,6 +131,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `contact_friction_2d.inp` | elastic block pressed onto an elastic foundation and pushed sideways: node-to-segment contact with Coulomb friction (stick and slip) |
 | `contact_friction_3d.inp` | 3D: as `contact_friction_2d.inp`, node-to-surface contact with Coulomb friction, pushed in an oblique direction |
 | `contact_mortar_tet10_3d.inp` | as `contact_mortar_3d.inp`, but the foundation consists of quadratic tetrahedra (`C3D10`) |
+| `contact_mortar_tet10_block_3d.inp` | as `contact_mortar_tet10_3d.inp`, but the block consists of quadratic tetrahedra as well (run time about 1 minute) |
 | `contact_mortar_friction_3d.inp` | as `contact_friction_3d.inp`, but surface-to-surface (mortar) contact with Coulomb friction (run time about 2 minutes) |
 | `contact_press_slide_2d.inp` | as `contact_friction_2d.inp`, but in two steps: PRESS (all contact nodes stick), then SLIDE (all nodes slip, `|F_T| = mu F_N`) |
 | `bolt_pretension_3d.inp` | M10 bolt with two plates (quarter model): pretension, then operating load with locked bolt, mortar contact, comparison with VDI 2230 (run time several minutes) |

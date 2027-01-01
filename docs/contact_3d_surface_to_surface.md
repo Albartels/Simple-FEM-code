@@ -535,7 +535,8 @@ Stage 2: mortar contact 3D (penalty, frictionless) = the actual surface-to-surfa
   pressure gives the consistent nodal forces $p\int N^s_k\,dA$: the contact patch test is passed
   exactly. Overlap, projection and normals use the plane triangles; for a deformed (curved) face
   this is an approximation, the force equilibrium remains exact. Tests:
-  `tests/test_tetrahedron_mortar.py`, example `examples/contact_mortar_tet10_3d.inp`.
+  `tests/test_tetrahedron_mortar.py`, examples
+  `examples/contact_mortar_tet10_3d.inp` and `examples/contact_mortar_tet10_block_3d.inp`.
 
 Stage 3: friction
 - NTS 3D — **implemented** (`nts3d_friction` in `penalty_contact_nts3d.py`):

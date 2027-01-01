@@ -7,7 +7,6 @@ elastic block (C3D8) pressed onto a foundation of tetrahedra (C3D10)
 ** every C3D10 face, the displacements are quadratic
 ** block top: u_x=u_y=0, u_z=-0.01 (4 increments)
 **
-@@
 ** ----------------------------------------------------------------------
 ** nodes and elements
 ** ----------------------------------------------------------------------
@@ -858,7 +857,7 @@ elastic block (C3D8) pressed onto a foundation of tetrahedra (C3D10)
 1024, S1
 1025, S1
 ** data: slave surface, master surface
-*CONTACT PAIR, PENALTY=1e5, TYPE=SURFACE TO SURFACE
+*CONTACT PAIR, PENALTY=1e6, TYPE=SURFACE TO SURFACE
 BLOCK_BOTTOM, FOUNDATION_TOP
 ** ----------------------------------------------------------------------
 ** boundary conditions (model data, fixed)

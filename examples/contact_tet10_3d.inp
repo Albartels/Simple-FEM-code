@@ -6,7 +6,6 @@ elastic block (C3D8) pressed onto a foundation of tetrahedra (C3D10)
 ** node-to-surface contact: every C3D10 face is divided into 4 plane triangles
 ** block top: u_x=u_y=0, u_z=-0.01 (4 increments)
 **
-@@
 ** ----------------------------------------------------------------------
 ** nodes and elements
 ** ----------------------------------------------------------------------
