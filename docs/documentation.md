@@ -972,20 +972,20 @@ for every step, for every increment:       *STEP, *STATIC
 | Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:151`](../FEM.py#L151) |
 | Setting up the contact pairs | 1.4 | [`FEM.py:155-162`](../FEM.py#L155-L162) |
 | Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:179`](../FEM.py#L179) |
-| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:293-316`](../FEM.py#L293-L316) |
-| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:322`](../FEM.py#L322), [`FEM.py:341`](../FEM.py#L341) |
-| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:344`](../FEM.py#L344) |
-| Newton loop | 2.5 | [`FEM.py:351`](../FEM.py#L351) |
-| Assembly of the elements | 2.3/2.4 | [`FEM.py:363`](../FEM.py#L363) |
-| Contact contributions per pair | 2.6/2.7 | [`FEM.py:372-388`](../FEM.py#L372-L388) |
-| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:389`](../FEM.py#L389) |
-| Residual $\mathbf R$ | 2.5 | [`FEM.py:393-395`](../FEM.py#L393-L395) |
-| Solution and update | 2.5/2.9c | [`FEM.py:400`](../FEM.py#L400) |
-| Friction: step length $\alpha$ | 2.8c | [`FEM.py:421-427`](../FEM.py#L421-L427) |
-| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:483-487`](../FEM.py#L483-L487) |
-| Reaction forces | 2.5/2.9c | [`FEM.py:491-498`](../FEM.py#L491-L498) |
-| Constraint forces | 2.9c | [`FEM.py:502`](../FEM.py#L502) |
-| Output | – | [`FEM.py:519`](../FEM.py#L519) ff. |
+| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:293-318`](../FEM.py#L293-L318) |
+| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:324`](../FEM.py#L324), [`FEM.py:343`](../FEM.py#L343) |
+| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:346`](../FEM.py#L346) |
+| Newton loop | 2.5 | [`FEM.py:353`](../FEM.py#L353) |
+| Assembly of the elements | 2.3/2.4 | [`FEM.py:365`](../FEM.py#L365) |
+| Contact contributions per pair | 2.6/2.7 | [`FEM.py:374-390`](../FEM.py#L374-L390) |
+| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:391`](../FEM.py#L391) |
+| Residual $\mathbf R$ | 2.5 | [`FEM.py:395-397`](../FEM.py#L395-L397) |
+| Solution and update | 2.5/2.9c | [`FEM.py:402`](../FEM.py#L402) |
+| Friction: step length $\alpha$ | 2.8c | [`FEM.py:423-429`](../FEM.py#L423-L429) |
+| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:485-489`](../FEM.py#L485-L489) |
+| Reaction forces | 2.5/2.9c | [`FEM.py:493-500`](../FEM.py#L493-L500) |
+| Constraint forces | 2.9c | [`FEM.py:504`](../FEM.py#L504) |
+| Output | – | [`FEM.py:521`](../FEM.py#L521) ff. |
 
 ### 3.3 Equations → code
 
@@ -1020,7 +1020,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:257-264`](../src_FEM/main/read_inp.py#L257-L264) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:259-266`](../src_FEM/main/read_inp.py#L259-L266) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:66-69`](../src_FEM/main/get_input.py#L66-L69) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:87-107`](../src_FEM/main/get_input.py#L87-L107) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:50-139`](../src_FEM/main/assembly.py#L50-L139) |
@@ -1038,23 +1038,23 @@ for every step, for every increment:       *STEP, *STATIC
 | Equation | Section | Position |
 |---|---|---|
 | Contact parameters, checks, friction history | 1.4 | [`get_input.py:157`](../src_FEM/main/get_input.py#L157) `input_contact` |
-| Rigid plane: $g_N$, $\mathbf n$ | 1.4.1 | [`penalty_contact_rigid.py:54-57`](../src_FEM/contact/penalty_contact_rigid.py#L54-L57) |
-| Rigid circle: $g_N$, $\mathbf n$, $\partial\mathbf n/\partial\mathbf x$, half circle | 1.4.1/2.6 | [`penalty_contact_rigid.py:59-72`](../src_FEM/contact/penalty_contact_rigid.py#L59-L72) |
-| $\mathbf f_A=-\epsilon_N g_N\mathbf n$ | 2.6 | [`penalty_contact_rigid.py:107`](../src_FEM/contact/penalty_contact_rigid.py#L107) |
-| $\mathbf K_{AA}$ | 2.6 | [`penalty_contact_rigid.py:109-112`](../src_FEM/contact/penalty_contact_rigid.py#L109-L112) |
-| Rigid friction: anchor point, call, history | 2.8b | [`penalty_contact_rigid.py:114-132`](../src_FEM/contact/penalty_contact_rigid.py#L114-L132) |
-| NTS kinematics $l,\mathbf a,\mathbf n,\xi,g_N$ | 2.7 | [`penalty_contact_nts.py:52`](../src_FEM/contact/penalty_contact_nts.py#L52) |
-| Vectors $\mathbf N,\mathbf T,\mathbf N_0$ | 2.7 | [`penalty_contact_nts.py:67-69`](../src_FEM/contact/penalty_contact_nts.py#L67-L69) |
-| $\mathbf f^c$, $\mathbf K^c$ | 2.7 | [`penalty_contact_nts.py:71-73`](../src_FEM/contact/penalty_contact_nts.py#L71-L73) |
-| Contact search (brute force, smallest $\lvert g_N\rvert$) | 2.7 | [`penalty_contact_nts.py:114-122`](../src_FEM/contact/penalty_contact_nts.py#L114-L122) |
-| Adding to $\mathbf f^{cont}$, $\mathbf K$ | 2.7 | [`penalty_contact_nts.py:129-135`](../src_FEM/contact/penalty_contact_nts.py#L129-L135) |
-| NTS friction: call, history | 2.8a | [`penalty_contact_nts.py:137-150`](../src_FEM/contact/penalty_contact_nts.py#L137-L150) |
-| Anchor point $\xi_0$ (new contact, segment change) | 2.8a | [`penalty_contact_nts.py:178`](../src_FEM/contact/penalty_contact_nts.py#L178) |
+| Rigid plane: $g_N$, $\mathbf n$ | 1.4.1 | [`penalty_contact_rigid.py:58-61`](../src_FEM/contact/penalty_contact_rigid.py#L58-L61) |
+| Rigid circle: $g_N$, $\mathbf n$, $\partial\mathbf n/\partial\mathbf x$, half circle | 1.4.1/2.6 | [`penalty_contact_rigid.py:63-76`](../src_FEM/contact/penalty_contact_rigid.py#L63-L76) |
+| $\mathbf f_A=-\epsilon_N g_N\mathbf n$ | 2.6 | [`penalty_contact_rigid.py:115`](../src_FEM/contact/penalty_contact_rigid.py#L115) |
+| $\mathbf K_{AA}$ | 2.6 | [`penalty_contact_rigid.py:117-120`](../src_FEM/contact/penalty_contact_rigid.py#L117-L120) |
+| Rigid friction: anchor point, call, history | 2.8b | [`penalty_contact_rigid.py:122-140`](../src_FEM/contact/penalty_contact_rigid.py#L122-L140) |
+| NTS kinematics $l,\mathbf a,\mathbf n,\xi,g_N$ | 2.7 | [`penalty_contact_nts.py:53`](../src_FEM/contact/penalty_contact_nts.py#L53) |
+| Vectors $\mathbf N,\mathbf T,\mathbf N_0$ | 2.7 | [`penalty_contact_nts.py:68-70`](../src_FEM/contact/penalty_contact_nts.py#L68-L70) |
+| $\mathbf f^c$, $\mathbf K^c$ | 2.7 | [`penalty_contact_nts.py:72-74`](../src_FEM/contact/penalty_contact_nts.py#L72-L74) |
+| Contact search (brute force, smallest $\lvert g_N\rvert$) | 2.7 | [`penalty_contact_nts.py:115-123`](../src_FEM/contact/penalty_contact_nts.py#L115-L123) |
+| Adding to $\mathbf f^{cont}$, $\mathbf K$ | 2.7 | [`penalty_contact_nts.py:130-136`](../src_FEM/contact/penalty_contact_nts.py#L130-L136) |
+| NTS friction: call, history | 2.8a | [`penalty_contact_nts.py:138-151`](../src_FEM/contact/penalty_contact_nts.py#L138-L151) |
+| Anchor point $\xi_0$ (new contact, segment change) | 2.8a | [`penalty_contact_nts.py:179`](../src_FEM/contact/penalty_contact_nts.py#L179) |
 | Control parameters `ALPHA_MIN`, `TANGENT` | 2.8c | [`friction.py:73-79`](../src_FEM/contact/friction.py#L73-L79) |
 | NTS: $p$, $g_T$, $\mathbf T_0$, $\partial\mathbf T_0/\partial\mathbf u_c$ | 2.8a | [`friction.py:92-104`](../src_FEM/contact/friction.py#L92-L104) |
 | NTS: return mapping and tangents | 2.8a | [`friction.py:106-120`](../src_FEM/contact/friction.py#L106-L120) |
 | NTS: new anchor point, step length data | 2.8a/c | [`friction.py:122-130`](../src_FEM/contact/friction.py#L122-L130) |
-| NTS: dissipated work $D$, heat flow | 2.8a | [`contact_heat.py:58`](../src_FEM/contact/contact_heat.py#L58), [`contact_heat.py:72`](../src_FEM/contact/contact_heat.py#L72) |
+| NTS: dissipated work $D$, heat flow | 2.8a | [`contact_heat.py:75`](../src_FEM/contact/contact_heat.py#L75), [`contact_heat.py:99`](../src_FEM/contact/contact_heat.py#L99) |
 | Rigid: $\mathbf P$, $\mathbf g_T$, $\mathbf G$ | 2.8b | [`friction.py:140-147`](../src_FEM/contact/friction.py#L140-L147) |
 | Rigid: return mapping and tangents | 2.8b | [`friction.py:149-165`](../src_FEM/contact/friction.py#L149-L165) |
 | Commit of the anchor points | 1.4.2 | [`friction.py:175`](../src_FEM/contact/friction.py#L175) `friction_commit` |
@@ -1115,10 +1115,10 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:67-139`](../src_FEM/main/assembly.py#L67-L139).
 3. Register the element type or material parameters in
-   [`read_inp.py:257`](../src_FEM/main/read_inp.py#L257).
+   [`read_inp.py:259`](../src_FEM/main/read_inp.py#L259).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
-   [`FEM.py:486-487`](../FEM.py#L486-L487).
+   [`FEM.py:488-489`](../FEM.py#L488-L489).
 
 For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of

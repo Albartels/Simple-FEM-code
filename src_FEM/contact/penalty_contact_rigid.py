@@ -34,6 +34,9 @@
 # Optional Coulomb friction (contact.mu>0, 2d and 3d): see friction.py,
 # the anchor points are fixed to the rigid body (translated by u_R(t))
 #
+# Thermomechanical models: frictional heat and heat transfer to the rigid body
+# with the constant temperature theta_R, see contact_heat.py
+#
 # coded by abartels
 ###############################################################################
 
@@ -41,6 +44,7 @@ import numpy as np
 
 from src_FEM.main.sparse_matrix import add_to_matrix
 
+from src_FEM.contact.contact_heat import rigid_dissipation, heat_rate_factor
 from src_FEM.contact.friction import rigid_friction, OPEN, SLIP
 
 
@@ -72,7 +76,8 @@ def rigid_gap_normal(ndm,x,contact,load_factor):
         return (g,n,dndx,inside)
 
 
-def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
+def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K,dt=None):
+    # dt: time increment for the frictional heat (None: steady state)
 
     eps=contact.penalty
 
@@ -89,6 +94,9 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
         contact.tforce=np.zeros((len(contact.slave_nodes),ndm))
         contact.hist_trial=[None]*len(contact.slave_nodes)
         contact.limiter=[]
+        contact.work_trial=np.zeros(len(contact.slave_nodes))
+    # heat of the contact surface (None: insulated)
+    heat=getattr(contact,'heat',None)
 
     for ii,node in enumerate(contact.slave_nodes):
         # global dofs of slave node (only displacement dofs 0..ndm-1)
@@ -130,6 +138,24 @@ def contact_rigid(ndm,ndf,nnp,X1,u,contact,load_factor,fcont,K):
                 contact.hist_trial[ii]=x0_new-uR
                 if limit is not None:
                     contact.limiter.append((dofs,)+limit)
+                # dissipated work of the increment
+                (D,dD)=rigid_dissipation(x,n,dndx,X0+uR,g,eps,contact.eps_T,
+                                         mu)
+                contact.work_trial[ii]=D
+            else:
+                (D,dD)=(0.0,np.zeros(ndm))
+
+            if heat is not None:
+                # temperature row of fcont and K
+                rate=heat_rate_factor(heat,dt)
+                H=heat['conductance']*heat['area'][ii]
+                tdof=(node-1)*ndf+ndm
+                fcont[tdof]+=heat['beta']*rate*D \
+                    -H*(u[tdof,0]-heat['theta_R'])
+                Kq=np.zeros((ndm+1,ndm+1))
+                Kq[ndm,:ndm]=-heat['beta']*rate*dD
+                Kq[ndm,ndm]=H
+                add_to_matrix(K,dofs+[tdof],Kq)
 
     contact.gap=gap
     contact.nactive=nactive

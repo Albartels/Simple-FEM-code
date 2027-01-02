@@ -156,7 +156,9 @@
 #                                        C3D4: S1=n1-n2-n3, S2=n1-n4-n2,
 #                                        S3=n2-n4-n3, S4=n3-n4-n1,
 #                                        C3D10: with the mid-side nodes)
-#   *RIGID SURFACE, NAME=name, TYPE=PLANE              (no Abaqus keyword)
+#   *RIGID SURFACE, NAME=name, TYPE=PLANE [, TEMPERATURE=theta_R]
+#                               (no Abaqus keyword, theta_R: for *GAP
+#                                CONDUCTANCE, also with TYPE=CIRCLE)
 #                               point x, y [, z]
 #                               outward normal nx, ny [, nz]
 #   *RIGID SURFACE, NAME=name, TYPE=CIRCLE             (no Abaqus keyword)
@@ -181,8 +183,8 @@
 #                               surface, default 0.5)
 #   *GAP CONDUCTANCE            h_c (heat flow per area and temperature
 #                               difference of the closed contact)
-#                               (both after *SURFACE INTERACTION, only 2d
-#                               contact between deformable bodies)
+#                               (both after *SURFACE INTERACTION, not for
+#                               3d contact between deformable bodies)
 #   *CONTACT PAIR, PENALTY=eps [, INTERACTION=name]
 #                               (without INTERACTION or *FRICTION:
 #                                frictionless)
@@ -849,6 +851,9 @@ def read_model(blocks):
         elif kw=='RIGID SURFACE':
             name=require(b,'NAME').upper()
             rtype=require(b,'TYPE').upper()
+            rtemp=b.params.get('TEMPERATURE')
+            if rtemp is not None:
+                rtemp=to_float(b,rtemp,b.line)
             rows=[[to_float(b,v,l) for v in d] for d,l in b.data]
             if rtype=='PLANE':
                 if len(rows)!=2:
@@ -864,6 +869,7 @@ def read_model(blocks):
                     'half':rows[2] if len(rows)==3 else None}
             else:
                 b.error('rigid surface TYPE=%s not supported' %rtype)
+            model.rigid_surfaces[name]['temperature']=rtemp
 
         elif kw=='CONTACT PAIR':
             for p in b.params:
@@ -1763,9 +1769,9 @@ def read_contact(filename,model,node_id,ndm):
             if not check_thermal(filename,model):
                 b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE need a '
                         'thermomechanical model (*CONDUCTIVITY)',l)
-            if ndm!=2 or cp[2]!='nts':
-                b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE are only '
-                        'implemented for 2d contact between deformable '
+            if ndm!=2 and cp[2] in ['nts','mortar']:
+                b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE are not '
+                        'implemented for 3d contact between deformable '
                         'bodies',l)
             if friction['heat']['eta']>0.0 and friction['mu']==0.0:
                 b.error('*GAP HEAT GENERATION needs *FRICTION',l)
@@ -1773,7 +1779,15 @@ def read_contact(filename,model,node_id,ndm):
             if friction['heat']['conductance']>0.0 and min(area)==0.0:
                 b.error('*GAP CONDUCTANCE: slave nodes without an edge on '
                         'the surface of the body',l)
-            friction=dict(friction,heat=dict(friction['heat'],area=area))
+            heat=dict(friction['heat'],area=area)
+            if master in model.rigid_surfaces:
+                # constant temperature of the rigid body
+                theta_R=model.rigid_surfaces[master]['temperature']
+                if theta_R is None and heat['conductance']>0.0:
+                    b.error('*GAP CONDUCTANCE: the rigid surface %s needs '
+                            'the parameter TEMPERATURE' %master,l)
+                heat['theta_R']=0.0 if theta_R is None else theta_R
+            friction=dict(friction,heat=heat)
         contacts.append([slave,master,cp,friction])
 
     # a node which is slave in several pairs is allowed (e.g. a corner),
@@ -1805,21 +1819,25 @@ def read_contact(filename,model,node_id,ndm):
 
 
 def slave_areas(model,node_id,slave_nodes):
-    # 2d: area of every slave node (thickness 1), half of the adjacent edges on
-    # the surface of the body whose two nodes are slave nodes
-    edges={}
+    # area of every slave node: 2d (thickness 1): half of the adjacent edges,
+    # 3d: 1/4 of the quadrilaterals, 1/3 of the triangles (C3D10: 4 triangles
+    # per face) on the surface of the body whose nodes are all slave nodes
+    faces={}
     for (etype,cn) in model.elements.values():
-        if etype=='CPE4':
-            for ii in range(4):
-                edge=tuple(sorted((cn[ii],cn[(ii+1)%4])))
-                edges[edge]=edges.get(edge,0)+1
+        for loc in ELEMENT_FACES.get(etype,{}).values():
+            face=[cn[ii] for ii in loc]
+            faces.setdefault(tuple(sorted(face)),[]).append(face)
     area=dict.fromkeys(slave_nodes,0.0)
-    for (n1,n2),count in edges.items():
-        if count==1 and node_id[n1] in area and node_id[n2] in area:
-            l=np.linalg.norm(np.subtract(model.nodes[n1][:2],
-                                         model.nodes[n2][:2]))
-            area[node_id[n1]]+=0.5*l
-            area[node_id[n2]]+=0.5*l
+    for same in faces.values():
+        face=same[0]
+        if len(same)>1 or not all(node_id[n] in area for n in face):
+            continue
+        for part in linear_triangles([face]):
+            X=np.array([model.nodes[n] for n in part],dtype=float)
+            a=np.linalg.norm(X[1]-X[0] if len(part)==2
+                             else facet_area_vector(X[:,:3]))
+            for n in part:
+                area[node_id[n]]+=a/len(part)
     return [area[n] for n in slave_nodes]
 
 

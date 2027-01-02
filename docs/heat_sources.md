@@ -25,9 +25,9 @@ the element routines do not know the contact. Both meet only in the temperature 
 the global residual.
 
 Available: plastic dissipation for all continuum elements, frictional heat and heat
-transfer only for the **2D node-to-segment contact**. With rigid surfaces and in 3D the
-contact surfaces are insulated and the frictional work does not heat the bodies (a note
-is printed).
+transfer for the **2D node-to-segment contact** and for **rigid surfaces** in 2D and 3D.
+For 3D contact between deformable bodies the contact surfaces are insulated and the
+frictional work does not heat the bodies (a note is printed).
 
 ## 2. Equations
 
@@ -119,6 +119,17 @@ master nodes), $\mathbf K^{\theta\theta}=h_cA_s\,\mathbf c\otimes\mathbf c$ with
 $\mathbf c=[1,-(1-\xi),-\xi]$. Without a temperature dependent friction coefficient the
 contact gives no block $\mathbf K^{u\theta}$.
 
+**Rigid surfaces** (plane, circle, sphere): the rigid body has no temperature dofs, but a
+constant temperature $\theta_R$. Only the slave node gets heat, the rest flows into the
+rigid body and leaves the model:
+
+```math
+f_s=\beta\,\frac{\eta_f D^f}{\Delta t}-h_cA_s(\theta_s-\theta_R)
+```
+
+$D^f$ is the same equation with $\lvert g_T\rvert=\lVert\mathbf g_T\rVert$ (vector in the
+tangent plane). If all the frictional heat shall stay in the deformable body: $\beta=1$.
+
 **Steady state:** both dissipations are rates and are neglected (`dt=None`). The conductance
 remains active.
 
@@ -176,22 +187,23 @@ the old state, no heat is counted twice.
 | Residual: heat capacity and dissipation | [`element_thermoplastic.py:116`](../src_FEM/element/element_thermoplastic.py#L116) |
 | $\mathbf K^{\theta u}$, $\mathbf K^{\theta\theta}$ | [`element_thermoplastic.py:124`](../src_FEM/element/element_thermoplastic.py#L124), [`element_thermoplastic.py:126`](../src_FEM/element/element_thermoplastic.py#L126) |
 | Scatter into `fdyn`, `K` | [`assembly.py:145`](../src_FEM/main/assembly.py#L145), [`assembly.py:148`](../src_FEM/main/assembly.py#L148) |
-| Commit of the history | [`FEM.py:487`](../FEM.py#L487) |
+| Commit of the history | [`FEM.py:489`](../FEM.py#L489) |
 
 | Frictional work | Position |
 |---|---|
 | Return mapping, friction force, new anchor point | [`friction.py:82`](../src_FEM/contact/friction.py#L82) |
-| $D^f$ and $\partial D^f/\partial\mathbf u_c$ | [`contact_heat.py:58`](../src_FEM/contact/contact_heat.py#L58) |
-| Heat flow vector, $\mathbf K^{\theta u}$, $\mathbf K^{\theta\theta}$ | [`contact_heat.py:72`](../src_FEM/contact/contact_heat.py#L72) |
-| Call, factor $\eta_f/\Delta t$ | [`penalty_contact_nts.py:152`](../src_FEM/contact/penalty_contact_nts.py#L152), [`penalty_contact_nts.py:160`](../src_FEM/contact/penalty_contact_nts.py#L160) |
-| Adding to `fcont`, `K` | [`penalty_contact_nts.py:165`](../src_FEM/contact/penalty_contact_nts.py#L165), [`penalty_contact_nts.py:169`](../src_FEM/contact/penalty_contact_nts.py#L169) |
+| $D^f$ and $\partial D^f/\partial\mathbf u_c$ | [`contact_heat.py:75`](../src_FEM/contact/contact_heat.py#L75) |
+| Heat flow vector, $\mathbf K^{\theta u}$, $\mathbf K^{\theta\theta}$ | [`contact_heat.py:99`](../src_FEM/contact/contact_heat.py#L99) |
+| Rigid surfaces: $D^f$, call | [`contact_heat.py:84`](../src_FEM/contact/contact_heat.py#L84), [`penalty_contact_rigid.py:142`](../src_FEM/contact/penalty_contact_rigid.py#L142) |
+| Call, factor $\eta_f/\Delta t$ | [`penalty_contact_nts.py:153`](../src_FEM/contact/penalty_contact_nts.py#L153), [`penalty_contact_nts.py:161`](../src_FEM/contact/penalty_contact_nts.py#L161) |
+| Adding to `fcont`, `K` | [`penalty_contact_nts.py:166`](../src_FEM/contact/penalty_contact_nts.py#L166), [`penalty_contact_nts.py:170`](../src_FEM/contact/penalty_contact_nts.py#L170) |
 | Commit (anchor point, `friction_work`) | [`friction.py:175`](../src_FEM/contact/friction.py#L175) |
-| Area of the slave nodes | [`read_inp.py:1807`](../src_FEM/main/read_inp.py#L1807) |
+| Area of the slave nodes | [`read_inp.py:1821`](../src_FEM/main/read_inp.py#L1821) |
 
 | Both | Position |
 |---|---|
-| Element loop, contact loop | [`FEM.py:363`](../FEM.py#L363), [`FEM.py:375`](../FEM.py#L375) |
-| Sum of the residual | [`FEM.py:394`](../FEM.py#L394) |
+| Element loop, contact loop | [`FEM.py:365`](../FEM.py#L365), [`FEM.py:377`](../FEM.py#L377) |
+| Sum of the residual | [`FEM.py:396`](../FEM.py#L396) |
 
 ## 5. Input
 
@@ -211,6 +223,7 @@ SLAVE, MASTER
 |---|---|
 | `*GAP HEAT GENERATION` | $\eta_f$ (default 1), $\beta$ (default 0.5). Without this keyword there is no frictional heat (unlike Abaqus) |
 | `*GAP CONDUCTANCE` | $h_c$ in mW/(mm² K), constant for closed contact, 0 for an open gap. Without it there is no heat transfer |
+| `*RIGID SURFACE, ..., TEMPERATURE=` | constant temperature $\theta_R$ of the rigid body, required for `*GAP CONDUCTANCE` |
 
 `*GAP CONDUCTANCE` can also be used without friction. The terminal output contains the heat
 flow into every slave node and the total dissipated work of the friction.
@@ -239,6 +252,8 @@ conductance both surfaces have nearly the same temperature.
 | Contact stiffness, all blocks, stick and slip in both directions, transient and steady state, with and without conductance, against central differences | agree (tolerance 1e-6) |
 | Mean surface temperature of the block, solution for the half space $20+2q\sqrt{at/\pi}/k$ | example: 47.92 (48.17); test with 10 mm: within 2 % |
 | Energy balance: stored heat = $\eta_f$ · frictional work, for different $\beta$ and $h_c$ | tolerance 1e-6 |
+| Rigid plane, 2D and 3D: stored heat = $\beta\,\eta_f$ · frictional work; resistances $1/h_c+L/k$ in series | tolerance 1e-6 |
+| Rigid plane, circle, sphere: contact stiffness against central differences | agree (tolerance 1e-6) |
 | Both sources: stored heat = $\eta_f$ · frictional work + $\eta$ · plastic work | tolerance 1e-6 |
 | Conductance: thermal resistances in series | tolerance 1e-6 |
 | Mechanical energy balance (`check_friction_heat.py`): external work = elastic + penalty energy + frictional work | error about 0.1 % of the frictional work or less |
@@ -263,4 +278,5 @@ conductance both surfaces have nearly the same temperature.
 - In two-sided contact (both bodies slave and master) the contact is enforced twice. The
   frictional heat is then the sum of both pairs.
 - Not included: pressure dependent conductance, temperature dependent friction coefficient,
-  heat transfer over an open gap, frictional heat for rigid surfaces and in 3D.
+  heat transfer over an open gap, a changing temperature of rigid bodies, frictional heat in
+  3D contact between deformable bodies.

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 ###############################################################################
-# Tests of the contact surfaces in the first law of thermodynamics (2d node-to-
-# segment contact): frictional heat and heat transfer (gap conductance)
+# Tests of the contact surfaces in the first law of thermodynamics: frictional
+# heat and heat transfer (gap conductance)
 #   - consistent tangent, conservation of the heat in the interface
 #   - sliding block: one-dimensional analytical solution, energy balance, also
 #     together with the plastic dissipation of the elements
+#   - rigid surfaces (2d, 3d)
 #   - heat transfer: thermal resistances in series
 #   - input errors
 # run with:  python -m pytest tests
@@ -22,16 +23,19 @@ import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from FEM import fem
 from src_FEM.contact import friction
 from src_FEM.contact.friction import STICK, SLIP
 from src_FEM.contact.penalty_contact_nts import contact_nts
+from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.element.ansatz_function import gaussintegrationdata, \
     shape_function
 from src_FEM.main.get_input import input_contact
 from src_FEM.main.read_inp import read_inp, InputError
 from src_FEM.main.structured_mesh import block_2d
+from test_friction import block_model
 
 
 def load(name):
@@ -56,20 +60,39 @@ def run(tmp_path, text):
 
 
 def dofs(res):
-    return res['u'][:3*res['nnp']].reshape(-1, 3)
+    ndf = res['ndf']
+    return res['u'][:ndf*res['nnp']].reshape(-1, ndf)
 
 
 def stored_heat(res, theta_I=20.):
     # int rho c (theta-theta_I) dV
-    w, q = gaussintegrationdata(2, 4, 4)
-    shp, dshp = shape_function(2, 4, q)
     heat = 0.0
     for el in res['elements']:
-        th = dofs(res)[np.array(el.cn)-1, 2]-theta_I
-        for g in range(4):
+        (ndm, nen) = np.shape(el.Xe)
+        w, q = gaussintegrationdata(ndm, nen, el.nqp)
+        shp, dshp = shape_function(ndm, nen, q)
+        th = dofs(res)[np.array(el.cn)-1, ndm]-theta_I
+        for g in range(el.nqp):
             heat += RHOC*shp[g].dot(th)*w[g]*np.linalg.det(
                 np.array(el.Xe).dot(dshp[g]))
     return heat
+
+
+def check_tangent(call, n, ndf, K, tol=1e-6):
+    # call(u): force vector, every block (u, theta) with its own scale
+    num = np.zeros((n, n))
+    for kk in range(n):
+        d = np.zeros((n, 2))
+        d[kk, 0] = 1e-3 if kk % ndf == ndf-1 else 1e-7
+        num[:, kk] = -(call(d)-call(-d))/(2*d[kk, 0])
+    it = np.arange(ndf-1, n, ndf)
+    iu = np.setdiff1d(np.arange(n), it)
+    for r in (iu, it):
+        for c in (iu, it):
+            b = num[np.ix_(r, c)]
+            assert np.allclose(K[np.ix_(r, c)], b,
+                               atol=tol*np.abs(b).max()+1e-9)
+    assert np.allclose(K[np.ix_(iu, it)], 0.)
 
 
 # ----------------------------------------------------------------------------
@@ -109,19 +132,7 @@ def test_consistent_tangent(monkeypatch, slip, state, dt, h):
     assert D == pytest.approx(expected, rel=1e-10)
     # no heat is lost in the interface
     assert f[2::3].sum() == pytest.approx(0. if dt is None else 0.9*D/dt)
-    num = np.zeros((9, 9))
-    for kk in range(9):
-        d = np.zeros((9, 2))
-        d[kk, 0] = 1e-3 if kk % 3 == 2 else 1e-7
-        num[:, kk] = -(call(u+d)[0]-call(u-d)[0])/(2*d[kk, 0])
-    it = np.arange(2, 9, 3)
-    iu = np.setdiff1d(np.arange(9), it)
-    for r in (iu, it):
-        for c in (iu, it):
-            b = num[np.ix_(r, c)]
-            assert np.allclose(K[np.ix_(r, c)], b,
-                               atol=1e-6*np.abs(b).max()+1e-9)
-    assert np.allclose(K[np.ix_(iu, it)], 0.)
+    check_tangent(lambda d: call(u+d)[0], 9, 3, K)
 
 
 # ----------------------------------------------------------------------------
@@ -292,12 +303,88 @@ def test_needs_thermomechanical_model(tmp_path):
         read_inp(str(fn))
 
 
-def test_rigid_surface_is_not_supported(tmp_path):
-    text = two_blocks('*SURFACE INTERACTION, NAME=I\n*GAP CONDUCTANCE\n5.\n',
-                      0.).replace('*SURFACE, NAME=M\nME, S3\n',
-                                  '*RIGID SURFACE, NAME=M, TYPE=PLANE\n'
-                                  '0., 2.\n0., 1.\n')
+# ----------------------------------------------------------------------------
+# rigid surfaces
+# ----------------------------------------------------------------------------
+@pytest.mark.parametrize('shape', ['plane', 'circle'])
+@pytest.mark.parametrize('ndm', [2, 3])
+@pytest.mark.parametrize('slip,state', [(0.3, SLIP), (1e-4, STICK)])
+def test_consistent_tangent_rigid(monkeypatch, shape, ndm, slip, state):
+    monkeypatch.setattr(friction, 'TANGENT', 'consistent')
+    n = np.array([0.1, 0.2, 1.])[3-ndm:]
+    n = n/np.linalg.norm(n)
+    t = np.array([0.6, 0.8, 0.])[3-ndm:]
+    t = t-t.dot(n)*n
+    t = t/np.linalg.norm(t)
+    geo = [np.zeros(ndm), n] if shape == 'plane' else [-5.*n, 5.]
+    heat = {'eta': 0.9, 'beta': 0.3, 'conductance': 40., 'area': [0.7],
+            'theta_R': 15.}
+    con = input_contact(ndm, 1, [1e3, [1], shape]+geo+[0.1*t],
+                        {'mu': 0.3, 'penalty': 800., 'heat': heat})
+    con.hist = [-0.05*n]
+    X = np.zeros((1, ndm))
+    u = np.zeros((ndm+1, 2))
+    u[:ndm, 0] = -0.05*n+(0.1+slip)*t
+    if shape == 'circle':
+        # same penetration on the curved surface
+        r = u[:ndm, 0]+5.*n-0.1*t
+        u[:ndm, 0] += (4.95-np.linalg.norm(r))*r/np.linalg.norm(r)
+    u[ndm, 0] = 90.
+
+    def call(u):
+        f, K = np.zeros(ndm+1), np.zeros((ndm+1, ndm+1))
+        contact_rigid(ndm, ndm+1, 1, X, u, con, 1., f, K, 0.1)
+        return f, K
+
+    f, K = call(u)
+    assert con.state[0] == state
+    D = con.work_trial[0]
+    assert (D > 0.) == (state == SLIP)
+    assert f[ndm] == pytest.approx(0.3*0.9*D/0.1-40.*0.7*(90.-15.))
+    check_tangent(lambda d: call(u+d)[0], ndm+1, ndm+1, K)
+
+
+def rigid_block(ndm, gap, theta_R='', steady=False, move=0.5, bc=''):
+    # block of test_friction.py on a moving rigid floor, thermomechanical
+    text, bottom, top = block_model(ndm, 0.3, [move, 0.], inc=10)
+    text = text.replace('*NODE\n', '*NODE, NSET=ALL\n').replace(
+        '*ELASTIC\n1000, 0.3\n', '*ELASTIC\n1000, 0.3\n*CONDUCTIVITY\n50.\n'
+        '*DENSITY\n7.85e-9\n*SPECIFIC HEAT\n4.6e8\n')
+    text = text.replace('*CONTACT PAIR', gap+'*CONTACT PAIR')
+    text = text.replace('TYPE=PLANE', 'TYPE=PLANE'+theta_R)
+    text = text.replace('*STATIC', '*COUPLED TEMPERATURE-DISPLACEMENT'
+                        + (', STEADY STATE' if steady else ''))
+    text = text.replace('20, 1e-9', '20, 1e-7')
+    return text.replace('*STEP', '*INITIAL CONDITIONS, TYPE=TEMPERATURE\n'
+                        'ALL, 20.\n*STEP', 1).replace('*CLOAD', bc+'*CLOAD')
+
+
+@pytest.mark.parametrize('ndm', [2, 3])
+def test_rigid_surface_energy_balance(tmp_path, ndm):
+    # the part beta of the heat flows into the block, the rest leaves
+    res = run(tmp_path, rigid_block(ndm, '*GAP HEAT GENERATION\n0.9, 0.4\n'))
+    work = res['contacts'][0].friction_work.sum()
+    # mu P(t) times the movement of the floor, P is ramped in 10 increments
+    # (force at the end of the increment): 0.3*10*0.5*0.55 = 0.825 minus the
+    # elastic deformation of the block, exact integral: 0.75
+    assert 0.75 < work < 0.825
+    assert stored_heat(res) == pytest.approx(0.4*0.9*work, rel=1e-6)
+
+
+@pytest.mark.parametrize('ndm', [2, 3])
+def test_rigid_surface_conductance(tmp_path, ndm):
+    # resistances in series: 1/h + L/k, L = 1
+    h = 30.
+    res = run(tmp_path, rigid_block(
+        ndm, '*GAP CONDUCTANCE\n%g\n' % h, ', TEMPERATURE=5.', True, 0.,
+        'TOP, 11, 11, 100.\n'))
+    q = 95./(1./h+1./50.)
+    X, u = res['X1'], dofs(res)
+    assert np.allclose(u[:, ndm], 5.+q/h+q/50.*X[:, ndm-1], rtol=1e-6)
+
+
+def test_rigid_surface_needs_temperature(tmp_path):
     fn = tmp_path/'model.inp'
-    fn.write_text(text)
-    with pytest.raises(InputError, match='only implemented for 2d'):
+    fn.write_text(rigid_block(2, '*GAP CONDUCTANCE\n5.\n'))
+    with pytest.raises(InputError, match='parameter TEMPERATURE'):
         read_inp(str(fn))

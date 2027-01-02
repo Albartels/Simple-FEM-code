@@ -313,6 +313,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                 tot_time=t_v-total_time
                 uniform=False
             dt_inc=tot_time-t
+            # time increment of the heat rates (None: steady state)
+            dt_heat=None if stp['steady'] else dt_inc
             (load_factor,drlt_u,neum_f)=step_values(tot_time)
             print('Load Time: %6.4f   Step: %2i' %(tot_time,inc+1))
             print('Load Factor:',load_factor)
@@ -362,7 +364,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                 K=SparseAssembler(nall)
                 assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                          fvol,fdyn,fint,K,
-                         None if stp['steady'] else dt_inc)
+                         dt_heat)
 
                 # penalty contact: contact forces and stiffness
                 # (every pair adds its forces and stiffness, the forces of
@@ -373,13 +375,13 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                     contact.fcont=np.zeros(nall)
                     if contact.type=='nts':
                         contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K,
-                                    None if stp['steady'] else dt_inc)
+                                    dt_heat)
                     elif contact.type=='mortar':
                         contact_mortar3d(ndm,ndf,nnp,X1,u,contact,
                                          contact.fcont,K)
                     else:
                         contact_rigid(ndm,ndf,nnp,X1,u,contact,1.0,
-                                      contact.fcont,K)
+                                      contact.fcont,K,dt_heat)
                     fcont+=contact.fcont
                     if iter1==0:
                         # friction: the states of the predictor (iteration

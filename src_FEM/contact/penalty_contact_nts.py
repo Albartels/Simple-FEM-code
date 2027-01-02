@@ -44,7 +44,8 @@ import numpy as np
 
 from src_FEM.main.sparse_matrix import add_to_matrix
 
-from src_FEM.contact.contact_heat import frictional_dissipation, heat_element
+from src_FEM.contact.contact_heat import frictional_dissipation, \
+    heat_element, heat_rate_factor
 from src_FEM.contact.friction import nts_friction, OPEN, SLIP
 from src_FEM.contact.penalty_contact_nts3d import contact_nts3d
 
@@ -157,7 +158,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K,dt=None):
 
             if heat is not None:
                 # temperature rows of fcont and K
-                rate=0.0 if dt is None else heat['eta']/dt
+                rate=heat_rate_factor(heat,dt)
                 tdofs=[(node-1)*ndf+ndm for node in (ns,n1,n2)]
                 (fq,Ktu,Ktt)=heat_element(xs,x(n1),x(n2),u[tdofs,0],
                     rate*D,rate*dD,heat['beta'],

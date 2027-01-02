@@ -50,20 +50,20 @@ Element and dof structures (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.
 Transformation matrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:151}\\
 Setting up the contact pairs & \ref{sec:contact} & \pos{FEM.py:155-162}\\
 Displacement vector \code{u} (current / converged) & \ref{sec:newton} & \pos{FEM.py:179}\\
-Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:293-316}\\
-Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:322}, \pos{FEM.py:341}\\
-Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:344}\\
-Newton loop & \ref{sec:newton} & \pos{FEM.py:351}\\
-Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:363}\\
-Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:372-388}\\
-Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:389}\\
-Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:393-395}\\
-Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:400}\\
-Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:421-427}\\
-Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:483-487}\\
-Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:491-498}\\
-Constraint forces & \ref{sec:elim} & \pos{FEM.py:502}\\
-Output & -- & from \pos{FEM.py:519}\\
+Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:293-318}\\
+Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:324}, \pos{FEM.py:343}\\
+Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:346}\\
+Newton loop & \ref{sec:newton} & \pos{FEM.py:353}\\
+Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:365}\\
+Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:374-390}\\
+Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:391}\\
+Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:395-397}\\
+Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:402}\\
+Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:423-429}\\
+Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:485-489}\\
+Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:493-500}\\
+Constraint forces & \ref{sec:elim} & \pos{FEM.py:504}\\
+Output & -- & from \pos{FEM.py:521}\\
 \bottomrule
 \end{longtable}
 
@@ -108,7 +108,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:257-264}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:259-266}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:66-69}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:87-107}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:50-139}\\
@@ -130,23 +130,23 @@ $\ve T_F^T\ve K\ve T_F\Delta\ve u_F=\ve T_F^T\ve R$ & \ref{sec:elim} & \pos{main
 Equation & Section & Position\\
 \midrule\endhead
 Contact parameters, checks, friction history (\code{input\_contact}) & \ref{sec:contact} & \pos{main/get_input.py:157}\\
-Rigid plane: $g_N$, $\ve n$ & \ref{sec:contact} & \pos{contact/penalty_contact_rigid.py:54-57}\\
-Rigid circle: $g_N$, $\ve n$, $\partial\ve n/\partial\ve x$, half circle & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:59-72}\\
-$\ve f_A=-\epsilon_N g_N\ve n$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:107}\\
-$\ve K_{AA}$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:109-112}\\
-Rigid friction: anchor point, call, history & \ref{sec:fric} & \pos{contact/penalty_contact_rigid.py:114-132}\\
-NTS kinematics $l,\ve a,\ve n,\xi,g_N$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:52}\\
-Vectors $\ve N,\ve T,\ve N_0$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:67-69}\\
-$\ve f^c$, $\ve K^c$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:71-73}\\
-Contact search (brute force, smallest $|g_N|$) & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:114-122}\\
-Adding to $\ve f^{cont}$, $\ve K$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:129-135}\\
-NTS friction: call, history & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:137-150}\\
-Anchor point $\xi_0$ (new contact, segment change) & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:178}\\
+Rigid plane: $g_N$, $\ve n$ & \ref{sec:contact} & \pos{contact/penalty_contact_rigid.py:58-61}\\
+Rigid circle: $g_N$, $\ve n$, $\partial\ve n/\partial\ve x$, half circle & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:63-76}\\
+$\ve f_A=-\epsilon_N g_N\ve n$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:115}\\
+$\ve K_{AA}$ & \ref{sec:rigid} & \pos{contact/penalty_contact_rigid.py:117-120}\\
+Rigid friction: anchor point, call, history & \ref{sec:fric} & \pos{contact/penalty_contact_rigid.py:122-140}\\
+NTS kinematics $l,\ve a,\ve n,\xi,g_N$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:53}\\
+Vectors $\ve N,\ve T,\ve N_0$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:68-70}\\
+$\ve f^c$, $\ve K^c$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:72-74}\\
+Contact search (brute force, smallest $|g_N|$) & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:115-123}\\
+Adding to $\ve f^{cont}$, $\ve K$ & \ref{sec:nts} & \pos{contact/penalty_contact_nts.py:130-136}\\
+NTS friction: call, history & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:138-151}\\
+Anchor point $\xi_0$ (new contact, segment change) & \ref{sec:fric} & \pos{contact/penalty_contact_nts.py:179}\\
 Control parameters \code{ALPHA\_MIN}, \code{TANGENT} & \ref{sec:stab} & \pos{contact/friction.py:73-79}\\
 NTS: $p$, $g_T$, $\ve T_0$, $\partial\ve T_0/\partial\ve u_c$ & \ref{sec:fric} & \pos{contact/friction.py:92-104}\\
 NTS: return mapping and tangents & \ref{sec:fric} & \pos{contact/friction.py:106-120}\\
 NTS: new anchor point, step length data & \ref{sec:fric}/\ref{sec:stab} & \pos{contact/friction.py:122-130}\\
-NTS: dissipated work $D$, heat flow & \ref{sec:fric} & \pos{contact/contact_heat.py:58}, \pos{:72}\\
+NTS: dissipated work $D$, heat flow & \ref{sec:fric} & \pos{contact/contact_heat.py:75}, \pos{:72}\\
 Rigid: $\ve P$, $\ve g_T$, $\ve G$ & \ref{sec:fric} & \pos{contact/friction.py:140-147}\\
 Rigid: return mapping and tangents & \ref{sec:fric} & \pos{contact/friction.py:149-165}\\
 Commit of the anchor points (\code{friction\_commit}) & \ref{sec:coulomb} & \pos{contact/friction.py:175}\\
@@ -218,10 +218,10 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:67-139}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:257}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:259}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
-  done in \pos{FEM.py:486-487}.
+  done in \pos{FEM.py:488-489}.
 \end{enumerate}
 
 For a new material law of the continuum elements without history variables, the element
