@@ -44,6 +44,13 @@
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
 #   *ELASTIC                    E [, nu]
+#   *PLASTIC [, HARDENING=ISOTROPIC]
+#                               sigma, eps_p   (one line per point)
+#                               J2 plasticity with multilinear isotropic
+#                               hardening (together with *ELASTIC): yield
+#                               stress and equivalent plastic strain, the
+#                               first point has eps_p=0; linear between the
+#                               points, constant behind the last one
 #   *HERTZ                      delta_0, k [, n]        (no Abaqus keyword)
 #                               force law of a spring (T3D2), e.g. a ball:
 #                               F = k (delta+delta_0)^n, compression only
@@ -205,6 +212,7 @@ from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 from src_FEM.main.pretension import split_section, TOL
 from src_FEM.main.help_functions import facet_area_vector
 from src_FEM.contact.penalty_contact_nts3d import linear_triangles
+from src_FEM.element.element_plastic import NHEAD, NHIST
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -227,6 +235,10 @@ GROOVE_TYPE=5
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
 VOIGT_TYPE=6
+
+# Element_type of continuum elements with *PLASTIC (tensor, Voigt notation)
+PLASTIC_TYPE=7
+PLASTIC_VOIGT_TYPE=8
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -534,6 +546,11 @@ def read_model(blocks):
             model.materials[current_material]['E']=to_float(b,d[0],l)
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
+
+        elif kw=='PLASTIC':
+            if current_material is None:
+                b.error('*PLASTIC outside of *MATERIAL')
+            model.materials[current_material]['PLASTIC']=read_plastic(b)
 
         elif kw=='HERTZ':
             if current_material is None:
@@ -927,6 +944,37 @@ def read_model(blocks):
     return model
 
 
+def read_plastic(block):
+    # table of the multilinear hardening: lines sigma, eps_p
+    # returns array [2 x n]: eps_p, sigma (see hardening_curve.py)
+    for p in block.params:
+        if p!='HARDENING' or \
+                (block.params[p] or '').upper()!='ISOTROPIC':
+            block.error('parameter %s not supported (supported: '
+                        'HARDENING=ISOTROPIC)' %p)
+    first_data(block)
+    points=[]
+    for d,l in block.data:
+        if len(d)!=2:
+            block.error('*PLASTIC needs: yield stress, equivalent plastic '
+                        'strain',l)
+        sig,epsp=[to_float(block,v,l) for v in d]
+        if sig<=0.0:
+            block.error('the yield stress has to be positive',l)
+        if len(points)==0 and epsp!=0.0:
+            block.error('the equivalent plastic strain of the first point '
+                        'has to be 0',l)
+        if len(points)>0:
+            if epsp<=points[-1][0]:
+                block.error('the equivalent plastic strain has to increase '
+                            'from point to point',l)
+            if sig<points[-1][1]:
+                block.error('the yield stress must not decrease (softening '
+                            'is not supported: mesh dependent results)',l)
+        points.append([epsp,sig])
+    return np.array(points).T
+
+
 def read_amplitude_param(model,block,st):
     # amplitude referenced in *BOUNDARY/*CLOAD/*DLOAD of a step (st) or of
     # the model data (st=model, counts for the first step)
@@ -1041,6 +1089,8 @@ def read_inp(filename):
         if 'E' in mat and 'HERTZ' in mat:
             b.error('material %s: only one of *ELASTIC and *HERTZ is '
                     'possible' %matname)
+        if 'PLASTIC' in mat and 'E' not in mat:
+            b.error('material %s: *PLASTIC needs *ELASTIC' %matname)
         entry={}    # Element_type -->> number of the material entry
         for e in model.elsets[elset]:
             if material_number[el_id[e]-1]!=0:
@@ -1059,6 +1109,15 @@ def read_inp(filename):
                             'C3D8, C3D4 and C3D10 elements, element %i is %s'
                             %(e,etype))
                 formulation=VOIGT_TYPE
+            if 'PLASTIC' in mat:
+                if formulation not in [1,VOIGT_TYPE]:
+                    b.error('material %s: *PLASTIC is only possible for '
+                            'CPE4, C3D8, C3D4 and C3D10 elements, element '
+                            '%i is %s' %(matname,e,etype))
+                formulation=PLASTIC_TYPE if formulation==1 \
+                    else PLASTIC_VOIGT_TYPE
+                # history variables at the Gauss points
+                nst[el_id[e]-1]=NHEAD+NHIST*nqp[el_id[e]-1]
             if formulation not in entry:
                 if formulation in [SPRING_TYPE,GROOVE_TYPE]:
                     parameter=mat['HERTZ']
@@ -1071,6 +1130,8 @@ def read_inp(filename):
                     parameter=[mat['E'],area]
                 else:
                     parameter=[mat['E'],mat['nu']]
+                    if 'PLASTIC' in mat:
+                        parameter.append(mat['PLASTIC'])
                 material.append([m+1,formulation]+parameter)
                 entry[formulation]=len(material)
             material_number[el_id[e]-1]=entry[formulation]

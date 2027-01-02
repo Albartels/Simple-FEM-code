@@ -41,28 +41,28 @@ File & Content\\
 \toprule
 Step & Section & Position\\
 \midrule\endhead
-Reading the input (\code{read\_inp}) & -- & \pos{FEM.py:107}\\
-Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{FEM.py:110}\\
-Tie coefficients (before \code{input\_data}, nodes may be moved) & \ref{sec:elim} & \pos{FEM.py:114}\\
-Coupling coefficients & \ref{sec:elim} & \pos{FEM.py:117}\\
-Element and dof structures (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.py:119}\\
-Transformation matrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:138}\\
-Setting up the contact pairs & \ref{sec:contact} & \pos{FEM.py:142-149}\\
-Displacement vector \code{u} (current / converged) & \ref{sec:newton} & \pos{FEM.py:162}\\
-Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:271-294}\\
-Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:300}, \pos{FEM.py:313}\\
-Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:316}\\
-Newton loop & \ref{sec:newton} & \pos{FEM.py:323}\\
-Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:335}\\
-Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:343-358}\\
-Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:359}\\
-Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:363-365}\\
-Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:370}\\
-Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:386-392}\\
-Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:446-450}\\
-Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:454-461}\\
-Constraint forces & \ref{sec:elim} & \pos{FEM.py:465}\\
-Output & -- & from \pos{FEM.py:482}\\
+Reading the input (\code{read\_inp}) & -- & \pos{FEM.py:108}\\
+Rotational dofs of the reference nodes & \ref{sec:assembly} & \pos{FEM.py:111}\\
+Tie coefficients (before \code{input\_data}, nodes may be moved) & \ref{sec:elim} & \pos{FEM.py:115}\\
+Coupling coefficients & \ref{sec:elim} & \pos{FEM.py:118}\\
+Element and dof structures (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.py:120}\\
+Transformation matrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:139}\\
+Setting up the contact pairs & \ref{sec:contact} & \pos{FEM.py:143-150}\\
+Displacement vector \code{u} (current / converged) & \ref{sec:newton} & \pos{FEM.py:163}\\
+Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:272-295}\\
+Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:301}, \pos{FEM.py:314}\\
+Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:317}\\
+Newton loop & \ref{sec:newton} & \pos{FEM.py:324}\\
+Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:336}\\
+Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:344-359}\\
+Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:360}\\
+Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:364-366}\\
+Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:371}\\
+Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:391-397}\\
+Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:451-455}\\
+Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:459-466}\\
+Constraint forces & \ref{sec:elim} & \pos{FEM.py:470}\\
+Output & -- & from \pos{FEM.py:487}\\
 \bottomrule
 \end{longtable}
 
@@ -107,11 +107,11 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:211-218}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:219-226}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:65-68}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:86-105}\\
-Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:32-95}\\
-Assembly operator $\Assem$ & \ref{sec:assembly} & \pos{main/assembly.py:99-104}\\
+Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:34-113}\\
+Assembly operator $\Assem$ & \ref{sec:assembly} & \pos{main/assembly.py:117-122}\\
 Triplets $(I,J,K_{IJ})$ of the element and contact matrices & \ref{sec:assembly} & \pos{main/sparse_matrix.py:37-42}\\
 Summation of the triplets, CSR matrix & \ref{sec:assembly} & \pos{main/sparse_matrix.py:52-59}\\
 Sparse LU decomposition & \ref{sec:newton} & \pos{main/solve.py:113}\\
@@ -215,11 +215,11 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   it returns \code{(fvole, fdyne, finte, Ke)} with the sign convention
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
-\item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:49-95}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:211}.
+\item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:51-113}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:219}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
-  done in \pos{FEM.py:449-450}.
+  done in \pos{FEM.py:454-455}.
 \end{enumerate}
 
 For a new material law of the continuum elements without history variables, the element
@@ -233,7 +233,8 @@ added after testing, see the workflow in Section~\ref{sec:voigt}.
 \subsection{Notes and limitations}
 
 \begin{itemize}
-\item Small strain theory, Hooke material (springs: Hertz force law), statics
+\item Small strain theory, Hooke material or J2 plasticity
+  (\pos{docs/plasticity.md}) (springs: Hertz force law), statics
   (\code{fdyn}$\,=0$). Element types of the same dimension can be combined.
 \item Not described here: 3D contact between deformable bodies
   (\pos{docs/contact_3d_surface_to_surface.md}), bolt pretension

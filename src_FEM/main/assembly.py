@@ -20,6 +20,8 @@ from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
 from src_FEM.element.element_linear_elastic_voigt import \
     element_linear_elastic_voigt
+from src_FEM.element.element_plastic import element_plastic
+from src_FEM.element.element_plastic_voigt import element_plastic_voigt
 from src_FEM.element.element_truss import element_truss
 from src_FEM.element.element_spring import element_spring
 from src_FEM.element.element_spring_groove import element_spring_groove
@@ -86,6 +88,22 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
             
             # same element as type 1, but in Voigt notation
             [fvole,fdyne,finte,Ke]=element_linear_elastic_voigt(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==7:
+            
+            # J2 plasticity with multilinear hardening, tensor notation
+            [fvole,fdyne,finte,Ke]=element_plastic(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==8:
+            
+            # same element as type 7, but in Voigt notation
+            [fvole,fdyne,finte,Ke]=element_plastic_voigt(
                     e,ndm,ndf,nen,nqp,nst,
                     elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)

@@ -132,6 +132,9 @@ with the Lamé constants from Young's modulus $E$ and Poisson's ratio $\nu$:
 For the truss (T1D2), $\sigma = E\,\varepsilon$ with the cross section area
 $A$ from `*SOLID SECTION`.
 
+J2 plasticity with multilinear hardening (`*PLASTIC`) is described in
+[`plasticity.md`](plasticity.md).
+
 ### 1.4 Contact mechanics
 
 #### 1.4.1 Normal contact: Signorini conditions and penalty regularization
@@ -908,6 +911,7 @@ for every step, for every increment:       *STEP, *STATIC
 | [`src_FEM/element/element_truss.py`](../src_FEM/element/element_truss.py), [`element_spring.py`](../src_FEM/element/element_spring.py), [`element_spring_groove.py`](../src_FEM/element/element_spring_groove.py), [`hertz_material.py`](../src_FEM/element/hertz_material.py) | truss and springs in 3D (T3D2) |
 | [`src_FEM/element/hook_material.py`](../src_FEM/element/hook_material.py) | Hooke material, tensor notation |
 | [`src_FEM/element/hook_material_voigt.py`](../src_FEM/element/hook_material_voigt.py) | Hooke material, Voigt notation |
+| `src_FEM/element/hardening_curve.py`, `j2_material.py`, `j2_material_voigt.py`, `element_plastic.py`, `element_plastic_voigt.py` | J2 plasticity, see [`plasticity.md`](plasticity.md) |
 | [`src_FEM/element/voigt.py`](../src_FEM/element/voigt.py) | conversion between tensor and Voigt notation |
 | [`src_FEM/contact/penalty_contact_rigid.py`](../src_FEM/contact/penalty_contact_rigid.py) | contact with rigid plane / circle |
 | [`src_FEM/contact/penalty_contact_nts.py`](../src_FEM/contact/penalty_contact_nts.py) | node-to-segment contact (2D) |
@@ -920,28 +924,28 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Step | Section | Position |
 |---|---|---|
-| Reading the input | – | [`FEM.py:107`](../FEM.py#L107) `read_inp` |
-| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:110`](../FEM.py#L110) |
-| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:114`](../FEM.py#L114) |
-| Coupling coefficients | 2.9b | [`FEM.py:117`](../FEM.py#L117) |
-| Element and dof structures | 2.4 | [`FEM.py:119`](../FEM.py#L119) `input_data` |
-| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:138`](../FEM.py#L138) |
-| Setting up the contact pairs | 1.4 | [`FEM.py:142-149`](../FEM.py#L142-L149) |
-| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:162`](../FEM.py#L162) |
-| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:271-294`](../FEM.py#L271-L294) |
-| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:300`](../FEM.py#L300), [`FEM.py:313`](../FEM.py#L313) |
-| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:316`](../FEM.py#L316) |
-| Newton loop | 2.5 | [`FEM.py:323`](../FEM.py#L323) |
-| Assembly of the elements | 2.3/2.4 | [`FEM.py:335`](../FEM.py#L335) |
-| Contact contributions per pair | 2.6/2.7 | [`FEM.py:343-358`](../FEM.py#L343-L358) |
-| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:359`](../FEM.py#L359) |
-| Residual $\mathbf R$ | 2.5 | [`FEM.py:363-365`](../FEM.py#L363-L365) |
-| Solution and update | 2.5/2.9c | [`FEM.py:370`](../FEM.py#L370) |
-| Friction: step length $\alpha$ | 2.8c | [`FEM.py:386-392`](../FEM.py#L386-L392) |
-| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:446-450`](../FEM.py#L446-L450) |
-| Reaction forces | 2.5/2.9c | [`FEM.py:454-461`](../FEM.py#L454-L461) |
-| Constraint forces | 2.9c | [`FEM.py:465`](../FEM.py#L465) |
-| Output | – | [`FEM.py:482`](../FEM.py#L482) ff. |
+| Reading the input | – | [`FEM.py:108`](../FEM.py#L108) `read_inp` |
+| Rotational dofs of the reference nodes | 2.4 | [`FEM.py:111`](../FEM.py#L111) |
+| Tie coefficients (before `input_data`, nodes may be moved) | 2.9a | [`FEM.py:115`](../FEM.py#L115) |
+| Coupling coefficients | 2.9b | [`FEM.py:118`](../FEM.py#L118) |
+| Element and dof structures | 2.4 | [`FEM.py:120`](../FEM.py#L120) `input_data` |
+| Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:139`](../FEM.py#L139) |
+| Setting up the contact pairs | 1.4 | [`FEM.py:143-150`](../FEM.py#L143-L150) |
+| Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:163`](../FEM.py#L163) |
+| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:272-295`](../FEM.py#L272-L295) |
+| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:301`](../FEM.py#L301), [`FEM.py:314`](../FEM.py#L314) |
+| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:317`](../FEM.py#L317) |
+| Newton loop | 2.5 | [`FEM.py:324`](../FEM.py#L324) |
+| Assembly of the elements | 2.3/2.4 | [`FEM.py:336`](../FEM.py#L336) |
+| Contact contributions per pair | 2.6/2.7 | [`FEM.py:344-359`](../FEM.py#L344-L359) |
+| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:360`](../FEM.py#L360) |
+| Residual $\mathbf R$ | 2.5 | [`FEM.py:364-366`](../FEM.py#L364-L366) |
+| Solution and update | 2.5/2.9c | [`FEM.py:371`](../FEM.py#L371) |
+| Friction: step length $\alpha$ | 2.8c | [`FEM.py:391-397`](../FEM.py#L391-L397) |
+| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:451-455`](../FEM.py#L451-L455) |
+| Reaction forces | 2.5/2.9c | [`FEM.py:459-466`](../FEM.py#L459-L466) |
+| Constraint forces | 2.9c | [`FEM.py:470`](../FEM.py#L470) |
+| Output | – | [`FEM.py:487`](../FEM.py#L487) ff. |
 
 ### 3.3 Equations → code
 
@@ -976,11 +980,11 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:211-218`](../src_FEM/main/read_inp.py#L211-L218) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:219-226`](../src_FEM/main/read_inp.py#L219-L226) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:65-68`](../src_FEM/main/get_input.py#L65-L68) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:86-105`](../src_FEM/main/get_input.py#L86-L105) |
-| Element loop, choice of the element routine | 2.4 | [`assembly.py:32-95`](../src_FEM/main/assembly.py#L32-L95) |
-| Assembly operator $\mathsf A$ | 2.4 | [`assembly.py:99-104`](../src_FEM/main/assembly.py#L99-L104) |
+| Element loop, choice of the element routine | 2.4 | [`assembly.py:34-113`](../src_FEM/main/assembly.py#L34-L113) |
+| Assembly operator $\mathsf A$ | 2.4 | [`assembly.py:117-122`](../src_FEM/main/assembly.py#L117-L122) |
 | Triplets $(I,J,K_{IJ})$ of the element and contact matrices | 2.4 | [`sparse_matrix.py:37-42`](../src_FEM/main/sparse_matrix.py#L37-L42) |
 | Summation of the triplets, CSR matrix | 2.4 | [`sparse_matrix.py:52-59`](../src_FEM/main/sparse_matrix.py#L52-L59) |
 | Sparse LU decomposition | 2.5 | [`solve.py:113`](../src_FEM/main/solve.py#L113) |
@@ -1068,12 +1072,12 @@ for every step, for every increment:       *STEP, *STATIC
    it returns `(fvole, fdyne, finte, Ke)` with the sign convention
    `finte = -∫ Bᵀσ dV` and `Ke = -∂finte/∂u`.
 2. Add a branch for the new `Element_type` in
-   [`assembly.py:49-95`](../src_FEM/main/assembly.py#L49-L95).
+   [`assembly.py:51-113`](../src_FEM/main/assembly.py#L51-L113).
 3. Register the element type or material parameters in
-   [`read_inp.py:211`](../src_FEM/main/read_inp.py#L211).
+   [`read_inp.py:219`](../src_FEM/main/read_inp.py#L219).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
-   [`FEM.py:449-450`](../FEM.py#L449-L450).
+   [`FEM.py:454-455`](../FEM.py#L454-L455).
 
 For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of
@@ -1084,7 +1088,8 @@ after testing, see the workflow in Section 2.3.
 
 ### 3.6 Notes and limitations
 
-* Small strain theory, Hooke material (springs: Hertz force law), statics
+* Small strain theory, Hooke material or J2 plasticity
+  ([`plasticity.md`](plasticity.md)) (springs: Hertz force law), statics
   (`fdyn = 0`). Element types of the same dimension can be combined.
 * Not described here: 3D contact between deformable bodies
   ([`contact_3d_surface_to_surface.md`](contact_3d_surface_to_surface.md)), bolt
