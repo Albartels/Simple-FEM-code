@@ -152,17 +152,27 @@ def test_energy_balance(tmp_path, eta, beta, h):
 
 
 def test_friction_and_plastic_dissipation(tmp_path):
-    # both heat sources: volume (elements) and surface (contact); small
-    # sliding increments, because the predictor (sticking contact) must not
-    # give large plastic strains
-    text = gen.sliding_block(h=20., nx=4, ny=4, nf=18, slide=0.02,
-                             dt=2e-5).replace(
+    # both heat sources: volume (elements) and surface (contact), needs the
+    # extrapolation: sliding increments much larger than the elastic slip
+    text = gen.sliding_block(h=20., nx=4, ny=4, nf=18, slide=1.,
+                             dt=0.002).replace(
         '*CONDUCTIVITY', PLASTIC+'*CONDUCTIVITY')
     res = run(tmp_path, text)
     work = res['contacts'][0].friction_work.sum()
     plastic = sum(el.statVar[9]*el.statVar[14] for el in res['elements'])
-    assert plastic > 0.03 and work > 1.
+    assert res['increments'] < 60
+    assert plastic > 0.03 and work > 140.
     assert stored_heat(res) == pytest.approx(work+0.8*plastic, rel=1e-6)
+
+
+def test_extrapolation_gives_the_same_solution(tmp_path, capsys):
+    u, iterations = [], []
+    for ex in ['NO', 'LINEAR']:
+        res = run(tmp_path, gen.sliding_block(extrapolation=ex, **SMALL))
+        u.append(res['u'])
+        iterations.append(capsys.readouterr().out.count('Iter.:'))
+    assert np.allclose(u[0], u[1], rtol=1e-6, atol=1e-6)
+    assert iterations[1] < 0.8*iterations[0]
 
 
 def test_steady_state_has_no_frictional_heat(tmp_path):
@@ -258,6 +268,13 @@ def test_input_errors(tmp_path, inter, message):
     fn = tmp_path/'model.inp'
     fn.write_text(two_blocks('*SURFACE INTERACTION, NAME=I\n'+inter, 0.))
     with pytest.raises(InputError, match=message):
+        read_inp(str(fn))
+
+
+def test_extrapolation_input_error(tmp_path):
+    fn = tmp_path/'model.inp'
+    fn.write_text(gen.sliding_block(extrapolation='PARABOLIC'))
+    with pytest.raises(InputError, match='EXTRAPOLATION=PARABOLIC'):
         read_inp(str(fn))
 
 

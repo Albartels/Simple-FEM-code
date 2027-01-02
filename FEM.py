@@ -287,6 +287,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
         ncut=0           # number of cutbacks
         uniform=True     # dt not changed yet
         nfast=0          # consecutive increments with fast convergence
+        du_last=None     # solution and time increment of the last increment
+        dt_last=None
 
         while T-t>1.0e-12*T:
             if step>=solveParam.maxstep:
@@ -328,6 +330,12 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
             if locked!=lockedDofs:
                 lockedDofs=locked
                 tie=transformation(drltDofs,lockedDofs)
+
+            # start vector (*STEP, EXTRAPOLATION=LINEAR): last converged state
+            # plus the scaled increment of the last increment (not in the
+            # first increment of a step)
+            if stp['extrapolate'] and du_last is not None:
+                u[:,0]=u[:,1]+dt_inc/dt_last*du_last
 
             # dirichlet boundary: prescribed values for current time
             u[drltDofs,0]=drlt_u
@@ -470,6 +478,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
 
             # update for new time step: displacements and state variables
             # (contact friction: anchor points, rigid body translation)
+            du_last=u[:,0]-u[:,1]
+            dt_last=dt_inc
             u[:,1]=u[:,0]
             for contact in contacts:
                 friction_commit(contact,1.0)

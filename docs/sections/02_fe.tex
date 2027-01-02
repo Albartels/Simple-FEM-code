@@ -278,6 +278,16 @@ after fast convergence $\Delta t$ is increased again (rules: README,
   $(1-\lambda_n)(\cdot)_0+\lambda_n(\cdot)_1$;
 \item set the dependent dofs consistently: $\ve u_s=\ve C\ve u_m$.
 \end{enumerate}
+The Newton iteration starts from the last converged state $\ve u_{n-1}$. With
+\code{*STEP, EXTRAPOLATION=LINEAR} it starts from
+\begin{equation}
+  \ve u^{(0)}=\ve u_{n-1}+\frac{\Delta t_n}{\Delta t_{n-1}}
+  \left(\ve u_{n-1}-\ve u_{n-2}\right)
+\end{equation}
+(not in the first increment of a step). Only the start vector is changed, not
+the solution. It is important for sliding bodies: otherwise the prescribed
+displacement is first a large deformation of the body, because the friction
+sticks in the first iteration.
 
 \textbf{Newton iteration} (until $\norm{\ve R_F}_2\le$ \code{tol} or \code{maxiter}):
 \begin{equation}

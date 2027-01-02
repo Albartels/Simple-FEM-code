@@ -36,7 +36,8 @@ def surface_temperature(beta=0.5,eta=1.0,t=SLIDE/V):
 
 
 def sliding_block(eta=1.0,beta=0.5,h=None,nx=8,ny=8,nf=36,dt=0.005,
-                  formulation='VOIGT',slide=SLIDE):
+                  formulation='VOIGT',slide=SLIDE,
+                  extrapolation='LINEAR'):
     # h: gap conductance (None: no heat transfer between the surfaces)
     Xf,cf,nodef=block_2d(0.,LF,0.,1.,nf,ny)
     Xb,cb,nodeb=block_2d(XB,XB+W,0.,1.,nx,ny,node_offset=len(Xf))
@@ -107,13 +108,13 @@ REF, 6, 6
 *CLOAD
 REF, 2, %g
 *END STEP
-*STEP, NAME=SLIDE, INC=1000
+*STEP, NAME=SLIDE, INC=1000, EXTRAPOLATION=%s
 *COUPLED TEMPERATURE-DISPLACEMENT
 %g, %g
 *BOUNDARY
 REF, 1, 1, %g
 *END STEP
-''' %(-FN,dt,slide/V,slide)
+''' %(-FN,extrapolation,dt,slide/V,slide)
 
 
 if __name__=='__main__':

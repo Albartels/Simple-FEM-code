@@ -50,20 +50,20 @@ Element and dof structures (\code{input\_data}) & \ref{sec:assembly} & \pos{FEM.
 Transformation matrix $\ve T$ & \ref{sec:elim} & \pos{FEM.py:151}\\
 Setting up the contact pairs & \ref{sec:contact} & \pos{FEM.py:155-162}\\
 Displacement vector \code{u} (current / converged) & \ref{sec:newton} & \pos{FEM.py:179}\\
-Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:291-314}\\
-Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:320}, \pos{FEM.py:333}\\
-Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:336}\\
-Newton loop & \ref{sec:newton} & \pos{FEM.py:343}\\
-Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:355}\\
-Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:364-380}\\
-Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:381}\\
-Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:385-387}\\
-Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:392}\\
-Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:413-419}\\
-Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:473-477}\\
-Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:481-488}\\
-Constraint forces & \ref{sec:elim} & \pos{FEM.py:492}\\
-Output & -- & from \pos{FEM.py:509}\\
+Increment loop, $\lambda(t_n)$ & \ref{sec:newton} & \pos{FEM.py:293-316}\\
+Neumann load $\lambda\hat{\ve F}$, Dirichlet values $\lambda\hat{\ve u}$ & \ref{sec:strong} & \pos{FEM.py:322}, \pos{FEM.py:341}\\
+Setting $\ve u_s=\ve C\ve u_m$ & \ref{sec:elim} & \pos{FEM.py:344}\\
+Newton loop & \ref{sec:newton} & \pos{FEM.py:351}\\
+Assembly of the elements & \ref{sec:elem}/\ref{sec:assembly} & \pos{FEM.py:363}\\
+Contact contributions per pair & \ref{sec:rigid}/\ref{sec:nts} & \pos{FEM.py:372-388}\\
+Conversion of the triplets, \code{K.tocsr()} & \ref{sec:assembly} & \pos{FEM.py:389}\\
+Residual $\ve R$ & \ref{sec:newton} & \pos{FEM.py:393-395}\\
+Solution and update & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:400}\\
+Friction: step length $\alpha$ & \ref{sec:stab} & \pos{FEM.py:421-427}\\
+Commit after convergence (u, anchor points, statVar) & \ref{sec:newton} & \pos{FEM.py:483-487}\\
+Reaction forces & \ref{sec:newton}/\ref{sec:elim} & \pos{FEM.py:491-498}\\
+Constraint forces & \ref{sec:elim} & \pos{FEM.py:502}\\
+Output & -- & from \pos{FEM.py:519}\\
 \bottomrule
 \end{longtable}
 
@@ -108,7 +108,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:253-260}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:257-264}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:66-69}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:87-107}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:50-139}\\
@@ -218,10 +218,10 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:67-139}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:253}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:257}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
-  done in \pos{FEM.py:476-477}.
+  done in \pos{FEM.py:486-487}.
 \end{enumerate}
 
 For a new material law of the continuum elements without history variables, the element

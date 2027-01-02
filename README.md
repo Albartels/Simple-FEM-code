@@ -112,7 +112,7 @@ Supported keywords:
 | `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
 | `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, not for truss elements): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
-| `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
+| `*STEP [, INC=n] [, NAME=name] [, EXTRAPOLATION=NO\|LINEAR]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends; `EXTRAPOLATION=LINEAR`: start vector of the Newton iteration extrapolated from the last increment, recommended for sliding contact, default `NO`) |
 | `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
 | `*COUPLED TEMPERATURE-DISPLACEMENT [, STEADY STATE] [, DIRECT]` | as `*STATIC`, for thermomechanical models; the time is the physical time of the heat conduction |
 | `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword; also for the following steps) |
@@ -159,7 +159,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `thermoplastic_bar_3d.inp` | adiabatic tension with plastic dissipation and thermal softening (reference solution in the file header) |
 | `necking_adiabatic_3d.inp` | localization in a tension bar due to adiabatic heating (run time about 2 minutes) |
 | `necking_conduction_3d.inp` | same bar, slow loading with heat conduction: the deformation stays distributed (about 1 minute) |
-| `friction_heat_2d.inp` | steel block sliding on a foundation: frictional heat in the contact surface, comparison with an analytical solution (run time about 1 minute) |
+| `friction_heat_2d.inp` | steel block sliding on a foundation: frictional heat in the contact surface, comparison with an analytical solution (run time about half a minute) |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |

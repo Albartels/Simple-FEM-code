@@ -591,6 +591,19 @@ beginning of every increment:
    $(1-\lambda_n)(\cdot)_0+\lambda_n(\cdot)_1$,
 3. set the dependent dofs consistently: $\mathbf u_s=\mathbf C\mathbf u_m$.
 
+The Newton iteration starts from the last converged state $\mathbf u_{n-1}$. With
+`*STEP, EXTRAPOLATION=LINEAR` it starts from
+
+```math
+\mathbf u^{(0)}=\mathbf u_{n-1}+\frac{\Delta t_n}{\Delta t_{n-1}}
+\left(\mathbf u_{n-1}-\mathbf u_{n-2}\right)
+```
+
+(not in the first increment of a step). Only the start vector is changed, not
+the solution. It is important for sliding bodies: otherwise the prescribed
+displacement is first a large deformation of the body, because the friction
+sticks in the first iteration.
+
 **Newton iteration** (until $\lVert\mathbf R_F\rVert_2\le$ `tol` or `maxiter`):
 
 ```math
@@ -959,20 +972,20 @@ for every step, for every increment:       *STEP, *STATIC
 | Transformation matrix $\mathbf T$ | 2.9c | [`FEM.py:151`](../FEM.py#L151) |
 | Setting up the contact pairs | 1.4 | [`FEM.py:155-162`](../FEM.py#L155-L162) |
 | Displacement vector `u` (current / converged) | 2.5 | [`FEM.py:179`](../FEM.py#L179) |
-| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:291-314`](../FEM.py#L291-L314) |
-| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:320`](../FEM.py#L320), [`FEM.py:333`](../FEM.py#L333) |
-| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:336`](../FEM.py#L336) |
-| Newton loop | 2.5 | [`FEM.py:343`](../FEM.py#L343) |
-| Assembly of the elements | 2.3/2.4 | [`FEM.py:355`](../FEM.py#L355) |
-| Contact contributions per pair | 2.6/2.7 | [`FEM.py:364-380`](../FEM.py#L364-L380) |
-| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:381`](../FEM.py#L381) |
-| Residual $\mathbf R$ | 2.5 | [`FEM.py:385-387`](../FEM.py#L385-L387) |
-| Solution and update | 2.5/2.9c | [`FEM.py:392`](../FEM.py#L392) |
-| Friction: step length $\alpha$ | 2.8c | [`FEM.py:413-419`](../FEM.py#L413-L419) |
-| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:473-477`](../FEM.py#L473-L477) |
-| Reaction forces | 2.5/2.9c | [`FEM.py:481-488`](../FEM.py#L481-L488) |
-| Constraint forces | 2.9c | [`FEM.py:492`](../FEM.py#L492) |
-| Output | – | [`FEM.py:509`](../FEM.py#L509) ff. |
+| Increment loop, $\lambda(t_n)$ | 2.5 | [`FEM.py:293-316`](../FEM.py#L293-L316) |
+| Neumann load $\lambda\hat{\mathbf F}$, Dirichlet values $\lambda\hat{\mathbf u}$ | 1.2 | [`FEM.py:322`](../FEM.py#L322), [`FEM.py:341`](../FEM.py#L341) |
+| Setting $\mathbf u_s=\mathbf C\mathbf u_m$ | 2.9c | [`FEM.py:344`](../FEM.py#L344) |
+| Newton loop | 2.5 | [`FEM.py:351`](../FEM.py#L351) |
+| Assembly of the elements | 2.3/2.4 | [`FEM.py:363`](../FEM.py#L363) |
+| Contact contributions per pair | 2.6/2.7 | [`FEM.py:372-388`](../FEM.py#L372-L388) |
+| Conversion of the triplets, `K.tocsr()` | 2.4 | [`FEM.py:389`](../FEM.py#L389) |
+| Residual $\mathbf R$ | 2.5 | [`FEM.py:393-395`](../FEM.py#L393-L395) |
+| Solution and update | 2.5/2.9c | [`FEM.py:400`](../FEM.py#L400) |
+| Friction: step length $\alpha$ | 2.8c | [`FEM.py:421-427`](../FEM.py#L421-L427) |
+| Commit after convergence (u, anchor points, statVar) | 2.5/2.8 | [`FEM.py:483-487`](../FEM.py#L483-L487) |
+| Reaction forces | 2.5/2.9c | [`FEM.py:491-498`](../FEM.py#L491-L498) |
+| Constraint forces | 2.9c | [`FEM.py:502`](../FEM.py#L502) |
+| Output | – | [`FEM.py:519`](../FEM.py#L519) ff. |
 
 ### 3.3 Equations → code
 
@@ -1007,7 +1020,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:253-260`](../src_FEM/main/read_inp.py#L253-L260) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:257-264`](../src_FEM/main/read_inp.py#L257-L264) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:66-69`](../src_FEM/main/get_input.py#L66-L69) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:87-107`](../src_FEM/main/get_input.py#L87-L107) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:50-139`](../src_FEM/main/assembly.py#L50-L139) |
@@ -1102,10 +1115,10 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:67-139`](../src_FEM/main/assembly.py#L67-L139).
 3. Register the element type or material parameters in
-   [`read_inp.py:253`](../src_FEM/main/read_inp.py#L253).
+   [`read_inp.py:257`](../src_FEM/main/read_inp.py#L257).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
-   [`FEM.py:476-477`](../FEM.py#L476-L477).
+   [`FEM.py:486-487`](../FEM.py#L486-L487).
 
 For a new material law of the continuum elements without history variables, the element
 routine can be reused: write a material routine with the interface of

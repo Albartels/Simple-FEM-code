@@ -87,11 +87,15 @@
 #   *AMPLITUDE, NAME=name       t1, a1, t2, a2, ...  (load curve)
 #
 # Supported keywords (history data, one or several steps):
-#   *STEP [, INC=n] [, NAME=name]
+#   *STEP [, INC=n] [, NAME=name] [, EXTRAPOLATION=NO|LINEAR]
 #                               n: maximum number of increments (maxstep,
 #                               default max(100, period/dt)); when it is
 #                               reached, the step ends (also before the end
 #                               of the period)
+#                               EXTRAPOLATION=LINEAR: the Newton iteration
+#                               starts with the increment of the solution of
+#                               the last increment, scaled with the time
+#                               increment (default NO, unlike Abaqus)
 #   *STATIC [, DIRECT]          dt, time period [, dt_min [, dt_max]]
 #                               automatic incrementation: an increment
 #                               without convergence is repeated with half
@@ -489,6 +493,7 @@ class StepData():
         self.number=number
         self.name=block.params.get('NAME') or 'Step-%i' %number
         self.maxstep=None
+        self.extrapolate=False  # EXTRAPOLATION=LINEAR
         self.static=None        # (dt, time period, dt_min, dt_max)
         self.thermal=False      # *COUPLED TEMPERATURE-DISPLACEMENT
         self.steady=False       # STEADY STATE
@@ -696,10 +701,14 @@ def read_model(blocks):
             if model.current_step is not None:
                 b.error('*END STEP of the previous step is missing')
             for p in b.params:
-                if p not in ['INC','NAME']:
+                if p not in ['INC','NAME','EXTRAPOLATION']:
                     b.error('parameter %s not supported (supported: INC, '
-                            'NAME)' %p)
+                            'NAME, EXTRAPOLATION)' %p)
             st=StepData(b,len(model.steps)+1)
+            extra=(b.params.get('EXTRAPOLATION') or 'NO').upper()
+            if extra not in ['NO','LINEAR']:
+                b.error('EXTRAPOLATION=%s not supported (NO, LINEAR)' %extra)
+            st.extrapolate=extra=='LINEAR'
             if 'INC' in b.params:
                 st.maxstep=to_int(b,b.params['INC'],b.line)
                 if st.maxstep<1:
@@ -1620,7 +1629,8 @@ def read_steps(filename,model,node_id,dof_exists,no_dof,ndm):
                       'dt':dt,'period':period,'dt_min':dt_min,
                       'dt_max':dt_max,'direct':st.direct,'maxiter':maxiter,
                       'tol':tol,'maxstep':maxstep,'curve':curve,
-                      'amplitude':amplitude,'steady':st.steady})
+                      'amplitude':amplitude,'steady':st.steady,
+                      'extrapolate':st.extrapolate})
     return steps
 
 
