@@ -378,7 +378,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                                     dt_heat)
                     elif contact.type=='mortar':
                         contact_mortar3d(ndm,ndf,nnp,X1,u,contact,
-                                         contact.fcont,K)
+                                         contact.fcont,K,dt_heat)
                     else:
                         contact_rigid(ndm,ndf,nnp,X1,u,contact,1.0,
                                       contact.fcont,K,dt_heat)

@@ -956,7 +956,7 @@ for every step, for every increment:       *STEP, *STATIC
 | [`src_FEM/contact/penalty_contact_nts.py`](../src_FEM/contact/penalty_contact_nts.py) | node-to-segment contact (2D) |
 | [`src_FEM/contact/penalty_contact_nts3d.py`](../src_FEM/contact/penalty_contact_nts3d.py), [`penalty_contact_mortar3d.py`](../src_FEM/contact/penalty_contact_mortar3d.py) | 3D contact, see [`contact_3d_surface_to_surface.md`](contact_3d_surface_to_surface.md) |
 | [`src_FEM/contact/friction.py`](../src_FEM/contact/friction.py) | Coulomb friction, stabilization, commit |
-| [`src_FEM/contact/contact_heat.py`](../src_FEM/contact/contact_heat.py) | frictional heat and heat transfer (2D), see [`heat_sources.md`](heat_sources.md) |
+| [`src_FEM/contact/contact_heat.py`](../src_FEM/contact/contact_heat.py) | frictional heat and heat transfer, see [`heat_sources.md`](heat_sources.md) |
 | `src_FEM/main/output_vtk.py`, `create_unstructuredgrid_vtk.py`, `output_terminal.py`, `src_FEM/contact/output_rigid_vtk.py` | output (.vtu, .vtp, terminal) |
 | `examples/`, `tests/` | example input files, pytest tests |
 
@@ -1020,7 +1020,7 @@ for every step, for every increment:       *STEP, *STATIC
 
 | Equation | Section | Position |
 |---|---|---|
-| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:259-266`](../src_FEM/main/read_inp.py#L259-L266) |
+| Element types (`ndm`, `nen`, `nqp`, `nst`, `Element_type`) | 2.1 | [`read_inp.py:258-265`](../src_FEM/main/read_inp.py#L258-L265) |
 | Incidence `edof` = $(A-1)n_{df}+i-1$ | 2.4 | [`get_input.py:66-69`](../src_FEM/main/get_input.py#L66-L69) |
 | Free / Dirichlet dofs | 2.5 | [`get_input.py:87-107`](../src_FEM/main/get_input.py#L87-L107) |
 | Element loop, choice of the element routine | 2.4 | [`assembly.py:50-139`](../src_FEM/main/assembly.py#L50-L139) |
@@ -1115,7 +1115,7 @@ for every step, for every increment:       *STEP, *STATIC
 2. Add a branch for the new `Element_type` in
    [`assembly.py:67-139`](../src_FEM/main/assembly.py#L67-L139).
 3. Register the element type or material parameters in
-   [`read_inp.py:259`](../src_FEM/main/read_inp.py#L259).
+   [`read_inp.py:258`](../src_FEM/main/read_inp.py#L258).
 4. For inelastic material, store the history variables in `statVar` and read
    them from `statVar0`; the commit after convergence is already done in
    [`FEM.py:488-489`](../FEM.py#L488-L489).

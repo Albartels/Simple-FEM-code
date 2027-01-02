@@ -17,7 +17,7 @@ first law of thermodynamics. Basics: [`thermomechanics.md`](thermomechanics.md)
 | no dissipation for | elastic increment | sticking node |
 | part converted to heat | $\eta$, `*INELASTIC HEAT FRACTION` | $\eta_f$, `*GAP HEAT GENERATION` |
 | calculated in | material routine, called by the element | contact routine |
-| assembled by | element loop, `assembly` | contact loop, `contact_nts` |
+| assembled by | element loop, `assembly` | contact loop, `contact_nts`, `contact_nts3d`, `contact_mortar3d`, `contact_rigid` |
 | global vector | `fdyn` | `fcont` |
 
 Plastic dissipation is therefore an **element** contribution. The frictional work is **not**:
@@ -25,9 +25,9 @@ the element routines do not know the contact. Both meet only in the temperature 
 the global residual.
 
 Available: plastic dissipation for all continuum elements, frictional heat and heat
-transfer for the **2D node-to-segment**, the **3D node-to-surface** contact and for **rigid
-surfaces** in 2D and 3D. For the 3D surface-to-surface (mortar) contact the contact surfaces
-are insulated and the frictional work does not heat the bodies (a note is printed).
+transfer for all contact types: 2D node-to-segment, 3D node-to-surface, 3D surface-to-surface
+(mortar) and rigid surfaces in 2D and 3D. Without the keywords of Section 5 the contact
+surfaces are insulated and the frictional work does not heat the bodies (a note is printed).
 
 ## 2. Equations
 
@@ -127,6 +127,24 @@ $d\xi^\alpha=\mathbf D^\alpha\cdot d\mathbf u_c$ of the projection point (see
 [`contact_3d_surface_to_surface.md`](contact_3d_surface_to_surface.md)). The area $A_s$ is 1/4
 (quadrilateral) or 1/3 (triangle) of the adjacent faces.
 
+**3D surface-to-surface (mortar):** the friction law contains tractions and weighted gaps. With
+the coupling matrices $D_{jk}$ (slave), $M_{jl}$ (master), the area $A_j=\sum_kD_{jk}$, the contact
+pressure $p_j$ and $q_j=\lVert\mathbf t^{tr}_j\rVert/\epsilon_T$ of slave node $j$:
+
+```math
+D^f_j=A_j\,\mu p_j\Big(q_j-\frac{\mu p_j}{\epsilon_T}\Big),\qquad
+\Delta\Theta_j=\sum_kD_{jk}\theta_k-\sum_lM_{jl}\theta_l
+```
+
+```math
+f_k=\sum_j\frac{D_{jk}}{A_j}\Big(\beta\,\frac{\eta_fD^f_j}{\Delta t}-h_c\Delta\Theta_j\Big),\qquad
+f_l=\sum_j\frac{M_{jl}}{A_j}\Big((1-\beta)\frac{\eta_fD^f_j}{\Delta t}+h_c\Delta\Theta_j\Big)
+```
+
+The heat is distributed with the same matrices as the contact traction. Because of
+$\sum_kD_{jk}=\sum_lM_{jl}=A_j$ no heat is lost. The tangent contains the derivatives of $D_{jk}$,
+$M_{jl}$, $A_j$ and $D^f_j$.
+
 **Rigid surfaces** (plane, circle, sphere): the rigid body has no temperature dofs, but a
 constant temperature $\theta_R$. Only the slave node gets heat, the rest flows into the
 rigid body and leaves the model:
@@ -204,10 +222,11 @@ the old state, no heat is counted twice.
 | Heat flow vector, $\mathbf K^{\theta u}$, $\mathbf K^{\theta\theta}$ | [`contact_heat.py:99`](../src_FEM/contact/contact_heat.py#L99) |
 | Rigid surfaces: $D^f$, call | [`contact_heat.py:84`](../src_FEM/contact/contact_heat.py#L84), [`penalty_contact_rigid.py:142`](../src_FEM/contact/penalty_contact_rigid.py#L142) |
 | 3D node-to-surface: $D^f$, call | [`penalty_contact_nts3d.py:189`](../src_FEM/contact/penalty_contact_nts3d.py#L189), [`penalty_contact_nts3d.py:476`](../src_FEM/contact/penalty_contact_nts3d.py#L476) |
+| 3D surface-to-surface: $D^f$, heat flow | [`penalty_contact_mortar3d.py:423`](../src_FEM/contact/penalty_contact_mortar3d.py#L423), [`penalty_contact_mortar3d.py:427`](../src_FEM/contact/penalty_contact_mortar3d.py#L427) |
 | Call, factor $\eta_f/\Delta t$ | [`penalty_contact_nts.py:153`](../src_FEM/contact/penalty_contact_nts.py#L153), [`penalty_contact_nts.py:161`](../src_FEM/contact/penalty_contact_nts.py#L161) |
 | Adding to `fcont`, `K` | [`penalty_contact_nts.py:166`](../src_FEM/contact/penalty_contact_nts.py#L166), [`penalty_contact_nts.py:170`](../src_FEM/contact/penalty_contact_nts.py#L170) |
 | Commit (anchor point, `friction_work`) | [`friction.py:175`](../src_FEM/contact/friction.py#L175) |
-| Area of the slave nodes | [`read_inp.py:1820`](../src_FEM/main/read_inp.py#L1820) |
+| Area of the slave nodes | [`read_inp.py:1816`](../src_FEM/main/read_inp.py#L1816) |
 
 | Both | Position |
 |---|---|
@@ -256,6 +275,19 @@ The block is always heated at the same surface, the foundation only for a short 
 every position. Without conductance the distribution is given by $\beta$ alone, with a large
 conductance both surfaces have nearly the same temperature.
 
+`examples/friction_heat_3d.inp` (run time about 1 minute) is the same problem in 3D: block
+10 x 6 x 8 mm, sliding distance 10 mm, surface-to-surface contact. The stored heat is equal to
+the frictional work (9.0 J):
+
+| | surface-to-surface (example file) | node-to-surface | half space |
+|---|---|---|---|
+| mean temperature of the contact surface of the block | 39.40 | 39.40 | 39.92 |
+| maximum temperature | 56.2 | 61.9 | |
+
+The mean value is given by the energy balance. The maximum at the edge of the block depends
+on the distribution of the contact pressure and therefore on the contact formulation and
+the mesh.
+
 | Test (`tests/test_friction_heat.py`) | Result |
 |---|---|
 | Contact stiffness, all blocks, stick and slip in both directions, transient and steady state, with and without conductance, against central differences | agree (tolerance 1e-6) |
@@ -265,6 +297,9 @@ conductance both surfaces have nearly the same temperature.
 | Rigid plane, circle, sphere: contact stiffness against central differences | agree (tolerance 1e-6) |
 | 3D node-to-surface: contact stiffness (triangle, quadrilateral) against central differences | agree (tolerance 1e-6) |
 | 3D node-to-surface, `C3D8`, `C3D4`, `C3D10`: stored heat = $\eta_f$ · frictional work | tolerance 1e-5 |
+| 3D surface-to-surface: contact stiffness (`C3D8`, `C3D4`, `C3D10` faces) | agree (tolerance 1e-5) |
+| 3D surface-to-surface, `C3D8`, `C3D4`, `C3D10`: stored heat = $\eta_f$ · frictional work | tolerance 1e-5 |
+| 3D, both contact types: thermal resistances in series | agree (1e-5 K) |
 | Both sources: stored heat = $\eta_f$ · frictional work + $\eta$ · plastic work | tolerance 1e-6 |
 | Conductance: thermal resistances in series | tolerance 1e-6 |
 | Mechanical energy balance (`check_friction_heat.py`): external work = elastic + penalty energy + frictional work | error about 0.1 % of the frictional work or less |
@@ -292,5 +327,4 @@ conductance both surfaces have nearly the same temperature.
 - In two-sided contact (both bodies slave and master) the contact is enforced twice. The
   frictional heat is then the sum of both pairs.
 - Not included: pressure dependent conductance, temperature dependent friction coefficient,
-  heat transfer over an open gap, a changing temperature of rigid bodies, frictional heat in
-  3D surface-to-surface contact.
+  heat transfer over an open gap, a changing temperature of rigid bodies.

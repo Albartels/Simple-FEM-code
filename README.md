@@ -160,6 +160,7 @@ In the folder `examples` the following boundary value problems are provided:
 | `necking_adiabatic_3d.inp` | localization in a tension bar due to adiabatic heating (run time about 2 minutes) |
 | `necking_conduction_3d.inp` | same bar, slow loading with heat conduction: the deformation stays distributed (about 1 minute) |
 | `friction_heat_2d.inp` | steel block sliding on a foundation: frictional heat in the contact surface, comparison with an analytical solution (run time about half a minute) |
+| `friction_heat_3d.inp` | as `friction_heat_2d.inp` in 3D, surface-to-surface (mortar) contact (run time about 1 minute) |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
@@ -196,7 +197,7 @@ If the materials have `*CONDUCTIVITY`, the temperature is an additional dof of e
 `*PLASTIC` together with `*CONDUCTIVITY`: the yield stress can depend on the temperature and the plastic dissipation, scaled with the Taylor-Quinney coefficient (`*INELASTIC HEAT FRACTION`), is a heat source in the first law of thermodynamics. Monolithic with consistent tangent, in tensor notation and with `FORMULATION=VOIGT`. Equations, verification, limits of the necking examples: [`docs/thermoplasticity.md`](docs/thermoplasticity.md).
 
 ### Frictional heat
-The frictional work of the node-to-segment (2D) and node-to-surface (3D) contact and of the contact with rigid surfaces heats the surfaces (`*GAP HEAT GENERATION`), `*GAP CONDUCTANCE` adds heat transfer between them. Where the plastic dissipation (elements) and the frictional work (contact) arise and how both are assembled into the first law of thermodynamics: [`docs/heat_sources.md`](docs/heat_sources.md).
+The frictional work of the contact (all contact types, 2D and 3D, also rigid surfaces) heats the surfaces (`*GAP HEAT GENERATION`), `*GAP CONDUCTANCE` adds heat transfer between them. Where the plastic dissipation (elements) and the frictional work (contact) arise and how both are assembled into the first law of thermodynamics: [`docs/heat_sources.md`](docs/heat_sources.md).
 
 ### Tetrahedra
 `C3D4` (linear, 1 Gauss point) and `C3D10` (quadratic, 4 Gauss points) use the same element routines as `C3D8`, also with `FORMULATION=VOIGT`. The node order is the one of Abaqus (`C3D10`: mid-side nodes 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4). Notes:
@@ -276,8 +277,8 @@ Input (several contact pairs are possible):
 | `*CONTACT PAIR, PENALTY=eps [, INTERACTION=name] [, TYPE=NODE TO SURFACE \| SURFACE TO SURFACE]` | slave surface, master surface (without `INTERACTION`: frictionless; `TYPE=SURFACE TO SURFACE`: mortar contact in 3D, default: node-to-surface) |
 | `*SURFACE INTERACTION, NAME=name` | no data lines, followed by `*FRICTION` |
 | `*FRICTION [, PENALTY=eps_T]` | friction coefficient mu (Coulomb); `PENALTY`: tangential penalty parameter (not an Abaqus parameter, default: penalty of the contact pair) |
-| `*GAP HEAT GENERATION` | eta, beta (after `*SURFACE INTERACTION`, thermomechanical models, not for `TYPE=SURFACE TO SURFACE`): part of the frictional work converted to heat (default 1), part flowing into the slave surface (default 0.5) |
-| `*GAP CONDUCTANCE` | h_c: heat flow per area and temperature difference of the closed contact (same restrictions), rigid surfaces: constant temperature with `*RIGID SURFACE, ..., TEMPERATURE=` |
+| `*GAP HEAT GENERATION` | eta, beta (after `*SURFACE INTERACTION`, thermomechanical models): part of the frictional work converted to heat (default 1), part flowing into the slave surface (default 0.5) |
+| `*GAP CONDUCTANCE` | h_c: heat flow per area and temperature difference of the closed contact, rigid surfaces: constant temperature with `*RIGID SURFACE, ..., TEMPERATURE=` |
 | `*BOUNDARY` (in the step) | rigid surface, first dof [, last dof [, value]]: translation of the rigid surface |
 
 Several contact pairs: one data line per pair (or several `*CONTACT PAIR` blocks, each with its own penalty). Every pair adds its contact forces and stiffness; the forces of each pair are written separately to the terminal (`F_contact` in the .vtu file is the sum of all pairs). With several pairs the rigid surfaces are written to `<name>rigid_<surface>_<step>.vtp`. A node may be slave in several pairs (e.g. a body lying on two other bodies, `examples/tie_contact_coupling_2pairs_2d.inp`). Not possible (error message): the same pair twice, an undefined slave surface, nodes which are slave and master of the same pair (self contact). Two-sided contact (each body is slave and master in one of two pairs) gives a warning: the contact is enforced twice and the node-to-segment contact can lock.

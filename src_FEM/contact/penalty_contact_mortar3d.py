@@ -64,6 +64,17 @@
 # tangent (with the derivatives of D, M, n_j, A_j, see above), stabilization
 # of the Newton iteration as in friction.py.
 #
+# Thermomechanical models (see contact_heat.py for eta, beta, h_c):
+#   dissipated work of slave node j, q_j = |t_tr|/eps_T
+#     W_j = A_j mu p_j (q_j - mu p_j/eps_T)
+#   frictional heat S_j = eta W_j/dt, weighted temperature difference
+#     TH_j = sum_k D_jk th_k - sum_l M_jl th_l  (= int W_j (th_s-th_m) dA)
+#   heat flow into slave node k and master node l (D, M distribute it in the
+#   same way as the traction, sum_k D_jk = sum_l M_jl = A_j: no heat is lost)
+#     f_k = sum_j D_jk (beta S_j - h_c TH_j)/A_j
+#     f_l = sum_j M_jl ((1-beta) S_j + h_c TH_j)/A_j
+#   Tangent with the derivatives of D, M, A_j and W_j (see mortar_heat).
+#
 # coded by abartels
 ###############################################################################
 
@@ -74,6 +85,7 @@ from src_FEM.main.sparse_matrix import add_to_matrix
 from src_FEM.element.ansatz_function import shape_function, CORNERS
 from src_FEM.contact.penalty_contact_nts3d import SUB_TRIANGLES
 from src_FEM.main.tie_constraint import GP_TRI, GW_TRI
+from src_FEM.contact.contact_heat import slip_work, heat_rate_factor
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # complex step
@@ -365,7 +377,7 @@ def old_rows(contact,j,x_n):
 
 def mortar_friction(n,dn,p,dp,A,dA,d,dd,hist,eps_T,mu,e_prev,x,dE):
     # Coulomb friction of one slave node (see header): tangential traction t
-    # and its derivative dt, state, trial values
+    # and its derivative dt, state, trial values, dissipated work W and dW
     #   hist: (t_n, D_n row, M_n row) of the last converged increment
     #   dE(node): 3 x nl matrix of du_node/du (local dofs)
     (t_n,Dn,Mn)=hist
@@ -405,10 +417,39 @@ def mortar_friction(n,dn,p,dp,A,dA,d,dd,hist,eps_T,mu,e_prev,x,dE):
             # no slip in this direction in the last iteration: stick tangent
             # (stabilization)
             dt=dt_tr
-    return (t,dt,state,limit)
+    # dissipated work
+    (w,dw)=(0.0,np.zeros(len(dA)))
+    if nt>0.0:
+        (w,dw)=slip_work(nt/eps_T,t_tr/nt@dt_tr/eps_T,p,dp,eps_T,mu)
+    return (t,dt,state,limit,A*w,A*dw+w*dA)
 
 
-def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
+def mortar_heat(terms,theta,S,dS,A,dA,beta,h):
+    # heat flow into the local nodes caused by one slave node (see header),
+    # K_tu and K_tt. terms: list of (local node, sign, coef, dcoef, dofs) with
+    # the coefficients D_jk (sign -1) and M_jl (sign +1), theta: temperatures
+    # of the local nodes, S, dS: frictional heat and its derivative
+    (nn,nl)=(len(theta),len(dA))
+    TH=0.0
+    dTH=np.zeros(nl)
+    cT=np.zeros(nn)                 # dTH/dtheta
+    for (k,sgn,coef,dcoef,pmap) in terms:
+        TH-=sgn*coef*theta[k]
+        dTH[pmap]-=sgn*theta[k]*dcoef
+        cT[k]-=sgn*coef
+    f=np.zeros(nn)
+    Ktu=np.zeros((nn,nl))
+    for (k,sgn,coef,dcoef,pmap) in terms:
+        part=beta if sgn<0.0 else 1.0-beta
+        v=(part*S+sgn*h*TH)/A
+        f[k]+=coef*v
+        Ktu[k]-=coef*((part*dS+sgn*h*dTH)/A-v/A*dA)
+        Ktu[k,pmap]-=dcoef*v
+    return (f,Ktu,h/A*np.outer(cT,cT))
+
+
+def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K,dt_heat=None):
+    # dt_heat: time increment for the frictional heat (None: steady state)
 
     if ndm!=3:
         raise SystemExit('Error: surface-to-surface contact requires ndm=3')
@@ -437,6 +478,9 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         contact.tforce=np.zeros((len(snodes),3))
         contact.hist_trial=[None]*len(snodes)
         contact.limiter=[]
+        contact.work_trial=np.zeros(len(snodes))
+    # contact surfaces in the first law of thermodynamics (None: insulated)
+    heat=getattr(contact,'heat',None)
 
     # nodal normals of the slave surface
     nrm=np.zeros((len(snodes),3))
@@ -548,13 +592,14 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         z=pres[j]*n
         dz=np.outer(n,dp)+pres[j]*dn
         if mu>0.0:
-            (t,dt,state,limit)=mortar_friction(
+            (t,dt,state,limit,W,dW)=mortar_friction(
                 n,dn,pres[j],dp,A[j],dA,d[j],dd,hist,contact.eps_T,mu,
                 contact.slipdir[j],x,dE)
             z=z+t
             dz=dz+dt
             contact.slipdir[j]=t/np.linalg.norm(t) if state==SLIP else None
             contact.state[j]=state
+            contact.work_trial[j]=W
             contact.tforce[j]=t
             contact.hist_trial[j]=(t,)+mortar_rows(pairs,sfacets,mfacets,
                                                    snodes[j])
@@ -572,6 +617,23 @@ def contact_mortar3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
             gd[li(nn)]=dofs(nn)
         fcont[gd]+=f
         add_to_matrix(K,gd,Kj)
+        if heat is not None:
+            # temperature rows of fcont and K
+            if mu==0.0:
+                (W,dW)=(0.0,np.zeros(nl))
+            rate=heat_rate_factor(heat,dt_heat)
+            td=np.zeros(len(loc),dtype=int)
+            for nn in loc:
+                td[loc[nn]]=(nn-1)*ndf+ndm
+            (fq,Ktu,Ktt)=mortar_heat(
+                [(t[0].start//3,)+t[1:] for t in terms],
+                u[td,0],rate*W,rate*dW,A[j],dA,heat['beta'],
+                heat['conductance'])
+            fcont[td]+=fq
+            Kq=np.zeros((nl+len(td),nl+len(td)))
+            Kq[nl:,:nl]=Ktu
+            Kq[nl:,nl:]=Ktt
+            add_to_matrix(K,np.append(gd,td),Kq)
         if mu>0.0 and limit is not None:
             contact.limiter.append((list(gd),)+limit)
 

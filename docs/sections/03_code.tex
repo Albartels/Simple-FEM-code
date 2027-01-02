@@ -30,7 +30,7 @@ File & Content\\
 \pos{src_FEM/contact/penalty_contact_nts.py} & node-to-segment contact (2D)\\
 \pos{src_FEM/contact/penalty_contact_nts3d.py}, \pos{penalty_contact_mortar3d.py} & 3D contact, see \pos{docs/contact_3d_surface_to_surface.md}\\
 \pos{src_FEM/contact/friction.py} & Coulomb friction, stabilization, commit\\
-\pos{src_FEM/contact/contact_heat.py} & frictional heat and heat transfer (2D), see \pos{docs/heat_sources.md}\\
+\pos{src_FEM/contact/contact_heat.py} & frictional heat and heat transfer, see \pos{docs/heat_sources.md}\\
 \pos{src_FEM/main/output_vtk.py}, \pos{src_FEM/main/create_unstructuredgrid_vtk.py}, \pos{src_FEM/main/output_terminal.py}, \pos{src_FEM/contact/output_rigid_vtk.py} & output (.vtu, .vtp, terminal)\\
 \pos{examples/}, \pos{tests/} & example input files, pytest tests\\
 \bottomrule
@@ -108,7 +108,7 @@ Truss: $\ve f^{int}_e$, $\ve K_e$ & \ref{sec:elem} & \pos{element/element_linear
 \toprule
 Equation & Section & Position\\
 \midrule\endhead
-Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:259-266}\\
+Element types (\code{ndm}, \code{nen}, \code{nqp}, \code{nst}, \code{Element\_type}) & \ref{sec:iso} & \pos{main/read_inp.py:258-265}\\
 Incidence \code{edof} $=(A-1)n_{df}+i-1$ & \ref{sec:assembly} & \pos{main/get_input.py:66-69}\\
 Free / Dirichlet dofs & \ref{sec:newton} & \pos{main/get_input.py:87-107}\\
 Element loop, choice of the element routine & \ref{sec:assembly} & \pos{main/assembly.py:50-139}\\
@@ -218,7 +218,7 @@ RBE3: $\ve u_R$, $\te\theta_R$ as constraints & \ref{sec:elim} & \pos{main/coupl
   $\ve f^{int}_e=-\int\ve B^T\te\sigma\dd V$ and
   $\ve K_e=-\partial\ve f^{int}_e/\partial\ve u_e$.
 \item Add a branch for the new \code{Element\_type} in \pos{main/assembly.py:67-139}.
-\item Register the element type or material parameters in \pos{main/read_inp.py:259}.
+\item Register the element type or material parameters in \pos{main/read_inp.py:258}.
 \item For inelastic material, store the history variables in \code{statVar}
   and read them from \code{statVar0}; the commit after convergence is already
   done in \pos{FEM.py:488-489}.

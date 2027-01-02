@@ -6,7 +6,8 @@
 #   - consistent tangent, conservation of the heat in the interface
 #   - sliding block: one-dimensional analytical solution, energy balance, also
 #     together with the plastic dissipation of the elements
-#   - rigid surfaces (2d, 3d), 3d node-to-surface contact
+#   - rigid surfaces (2d, 3d), 3d node-to-surface and surface-to-surface
+#     (mortar) contact
 #   - heat transfer: thermal resistances in series
 #   - input errors
 # run with:  python -m pytest tests
@@ -27,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from FEM import fem
 from src_FEM.contact import friction
+from src_FEM.contact import penalty_contact_mortar3d as mortar
 from src_FEM.contact import penalty_contact_nts3d as nts3d
 from src_FEM.contact.friction import STICK, SLIP
 from src_FEM.contact.penalty_contact_nts import contact_nts
@@ -196,9 +198,11 @@ def test_steady_state_has_no_frictional_heat(tmp_path):
     assert np.allclose(dofs(res)[:-1, 2], 20.)
 
 
-def test_example_is_up_to_date():
-    fn = os.path.join(ROOT, 'examples', 'friction_heat_2d.inp')
-    assert open(fn).read() == gen.sliding_block()
+def test_examples_are_up_to_date():
+    for name, text in [('friction_heat_2d', gen.sliding_block()),
+                       ('friction_heat_3d', gen.sliding_block_3d())]:
+        fn = os.path.join(ROOT, 'examples', name+'.inp')
+        assert open(fn).read() == text
 
 
 def test_output(tmp_path, capsys):
@@ -484,3 +488,102 @@ def test_energy_balance_3d_node_to_surface(tmp_path, etype):
     assert work > 0.01
     assert sum(res['contacts'][0].heat['area']) == pytest.approx(0.76)
     assert stored_heat(res) == pytest.approx(0.9*work, rel=1e-5)
+
+
+@pytest.mark.parametrize('etype', ['C3D8', 'C3D4', 'C3D10'])
+@pytest.mark.parametrize('slip,state', [(0.1, SLIP), (1e-5, STICK)])
+def test_consistent_tangent_mortar(monkeypatch, etype, slip, state):
+    monkeypatch.setattr(mortar, 'TANGENT', 'consistent')
+    # one element on top of another one with a shifted, rotated surface
+    X1, c1, _ = block_3d(0., 1., 0., 1., 0., 1., 1, 1, 1)
+    X2, c2, _ = block_3d(.23, 1.11, .14, .93, 1., 2., 1, 1, 1, node_offset=8)
+    X, conn, low = np.vstack([X1, X2]), np.vstack([c1, c2]), 1
+    if etype != 'C3D8':
+        X, conn = tet_mesh(X, conn, int(etype[3:]))
+        low = 6
+    faces = [[], []]
+    for e, c in enumerate(conn):
+        for loc in ELEMENT_FACES[etype].values():
+            f = [int(n) for n in c[list(loc)]]
+            if np.allclose(X[np.array(f)-1, 2], 1.):
+                # outward normal: master +z, slave -z
+                n = np.cross(X[f[1]-1]-X[f[0]-1], X[f[2]-1]-X[f[0]-1])[2]
+                if (n > 0.) != (e < low):
+                    f = f[:3][::-1] if len(f) == 3 else (
+                        f[::-1] if len(f) == 4 else
+                        [f[i] for i in (0, 2, 1, 5, 4, 3)])
+                faces[e >= low].append(f)
+    used = sorted({n for fs in faces for f in fs for n in f})
+    num = {n: i+1 for i, n in enumerate(used)}
+    faces = [[[num[n] for n in f] for f in fs] for fs in faces]
+    X = X[np.array(used)-1]
+    snodes = sorted({n for f in faces[1] for n in f})
+    con = input_contact(3, len(X), [1e3, snodes, 'mortar']+faces,
+                        {'mu': 0.3, 'penalty': 800.,
+                         'heat': {'eta': 0.9, 'beta': 0.3,
+                                  'conductance': 40.}})
+    rng = np.random.default_rng(3)
+    u = np.zeros((4*len(X), 2))
+    U = u[:, 0].reshape(-1, 4)
+    U[:, :3] = 1e-3*rng.uniform(-1, 1, (len(X), 3))
+    U[np.array(snodes)-1, 2] -= 0.02
+    u[:, 1] = u[:, 0]
+    U[np.array(snodes)-1, 0] += slip
+    U[:, 3] = rng.uniform(20, 90, len(X))
+    n = len(u)
+
+    def call(u):
+        f, K = np.zeros(n), np.zeros((n, n))
+        con.slipdir = [np.array([-1., 0., 0.])]*len(snodes)
+        mortar.contact_mortar3d(3, 4, len(X), X, u, con, f, K, 0.1)
+        return f, K
+
+    f, K = call(u)
+    act = [s for s in con.state if s != friction.OPEN]
+    assert len(act) >= 3 and set(act) == {state}
+    D = con.work_trial.sum()
+    assert (D > 0.) == (state == SLIP)
+    assert f[3::4].sum() == pytest.approx(0.9*D/0.1, abs=1e-10)
+    check_tangent(lambda d: call(u+d)[0], n, 4, K, tol=1e-5)
+
+
+@pytest.mark.parametrize('etype', ['C3D8', 'C3D4', 'C3D10'])
+def test_energy_balance_mortar(tmp_path, etype):
+    res = run(tmp_path, sliding_block_3d(CONTACT_3D % (
+        '*GAP HEAT GENERATION\n0.9, 0.3\n*GAP CONDUCTANCE\n20.\n', 1e4,
+        'SURFACE TO SURFACE'), etype=etype, ux=0.1))
+    work = res['contacts'][0].friction_work.sum()
+    assert work > 0.01
+    assert stored_heat(res) == pytest.approx(0.9*work, rel=1e-5)
+
+
+@pytest.mark.parametrize('ctype,pen', [('NODE TO SURFACE', 1e4),
+                                       ('SURFACE TO SURFACE', 1e4)])
+def test_gap_conductance_3d(tmp_path, ctype, pen):
+    # matching blocks, all displacements prescribed: resistances in series
+    h = 30.
+    X1, c1, _ = block_3d(0., 1., 0., 1., 0., 2., 2, 2, 2)
+    X2, c2, _ = block_3d(0., 1., 0., 1., 2., 5., 2, 2, 2, node_offset=len(X1))
+    X = np.vstack([X1, X2])
+    text = gen.mesh_lines(X, np.vstack([c1, c2]), 'C3D8', None,
+                          ['LOW']*8+['UP']*8)
+    text += gen.nset('BOT', gen.nodes_at(X, 2, 0.))
+    text += gen.nset('TOP', gen.nodes_at(X, 2, 5.))
+    text += gen.nset('NLOW', range(1, 28))+gen.nset('NUP', range(28, 55))
+    text += ('*ELSET, ELSET=ME\n5, 6, 7, 8\n*ELSET, ELSET=SE\n9, 10, 11, 12\n'
+             '*SURFACE, NAME=M\nME, S2\n*SURFACE, NAME=S\nSE, S1\n'
+             '*MATERIAL, NAME=A\n*ELASTIC\n1000., 0.\n*CONDUCTIVITY\n50.\n'
+             '*MATERIAL, NAME=B\n*ELASTIC\n1000., 0.\n*CONDUCTIVITY\n200.\n'
+             '*SOLID SECTION, ELSET=LOW, MATERIAL=A\n'
+             '*SOLID SECTION, ELSET=UP, MATERIAL=B\n'
+             '*SURFACE INTERACTION, NAME=I\n*GAP CONDUCTANCE\n%g\n'
+             '*CONTACT PAIR, PENALTY=%g, INTERACTION=I, TYPE=%s\nS, M\n'
+             '*STEP\n*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE\n'
+             '1., 1.\n*BOUNDARY\nNLOW, 1, 3\nNUP, 1, 2\nNUP, 3, 3, -1e-3\n'
+             'BOT, 11, 11, 0.\nTOP, 11, 11, 100.\n*END STEP\n'
+             % (h, pen, ctype))
+    u = dofs(run(tmp_path, text))
+    q = 100./(2./50.+1./h+3./200.)
+    low, up = X[:27, 2], X[27:, 2]
+    assert np.allclose(u[:27, 3], q*low/50., atol=1e-5)
+    assert np.allclose(u[27:, 3], 100.-q*(5.-up)/200., atol=1e-5)

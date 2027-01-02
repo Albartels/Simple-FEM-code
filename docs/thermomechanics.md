@@ -102,9 +102,9 @@ Models without `*CONDUCTIVITY` have the same dofs and matrices as before.
 - Ties and pre-tension sections: the temperature is continuous.
 - Couplings: only displacements and rotations, no heat flow through the reference node.
 - Contact (with and without friction): works mechanically. Frictional heat and heat transfer
-  between the surfaces are available for the node-to-segment (2D), node-to-surface (3D) contact and rigid surfaces (`*GAP HEAT
-  GENERATION`, `*GAP CONDUCTANCE`), see [`heat_sources.md`](heat_sources.md). Otherwise the
-  contact surfaces are insulated, a note is printed.
+  between the surfaces: `*GAP HEAT GENERATION`, `*GAP CONDUCTANCE`, see
+  [`heat_sources.md`](heat_sources.md). Without these keywords the contact surfaces are
+  insulated, a note is printed.
 - Trusses and springs are not possible in a thermomechanical model (error message).
 
 ## Verification

@@ -159,5 +159,5 @@ deformation stays distributed.
 
 The plastic dissipation is calculated at the Gauss points and assembled with the elements. The
 second heat source, the frictional work, arises on the contact surfaces and is assembled by
-the contact routine (2D node-to-segment contact). Equations, positions in the code and the
+the contact routines. Equations, positions in the code and the
 assembly of both: [`heat_sources.md`](heat_sources.md).
