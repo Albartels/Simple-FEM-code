@@ -70,6 +70,9 @@
 # slip in the same direction in the last iteration, step length control)
 # as in friction.py.
 #
+# Thermomechanical models: frictional heat and heat transfer between the
+# surfaces, see contact_heat.py (dN_a/du = N_a,al D^al)
+#
 # coded by abartels
 ###############################################################################
 
@@ -78,6 +81,8 @@ import numpy as np
 from src_FEM.main.sparse_matrix import add_to_matrix
 
 from src_FEM.element.ansatz_function import shape_function, D2N_QUAD
+from src_FEM.contact.contact_heat import slip_work, heat_flow, \
+    heat_rate_factor
 from src_FEM.contact.friction import OPEN, STICK, SLIP, TANGENT
 
 # tolerance of the projection: |xi|<=1+XI_TOL (slave nodes on edges between
@@ -164,25 +169,42 @@ def nts3d_kinematics(xs,Xm,xi=None):
     return (xi,g,n,a,m,h,N,dN)
 
 
+def nts3d_projection(kin):
+    # vectors N, T_al, N_al of a contact element and D^al (movement of the
+    # projection point dxi^al = D^al . du)
+    (xi,g,n,a,m,h,N,dN)=kin
+    nf=len(N)
+    z3=np.zeros(3)
+    Nv=np.concatenate([n]+[-N[k]*n for k in range(nf)])
+    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(nf)])
+       for al in range(2)]
+    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(nf)])
+        for al in range(2)]
+    Ai=np.linalg.inv(m-g*h)
+    D=[sum(Ai[al,be]*(T[be]+g*Na[be]) for be in range(2))
+       for al in range(2)]
+    return (Nv,Na,D)
+
+
+def nts3d_dissipation(xs,Xm,xi0,eps_N,eps_T,mu):
+    # dissipated work D of one slave node in the increment and dD/du, xi_0:
+    # anchor point at the beginning of the increment
+    (gT,G,gN,Nv,xi)=tangential_kinematics(xs,Xm,xi0)
+    q=np.linalg.norm(gT)
+    if q==0.0:
+        return (0.0,np.zeros(len(Nv)))
+    return slip_work(q,gT/q@G,-eps_N*gN,-eps_N*Nv,eps_T,mu)
+
+
 def nts3d_element(xs,Xm,eps,kin=None):
     # contact force vector and stiffness of one 3d NTS contact element
     # dofs: [u_s,u_1,u_2,u_3(,u_4)] (each 3 components)
     if kin is None:
         kin=nts3d_kinematics(xs,Xm)
     (xi,g,n,a,m,h,N,dN)=kin
-    z3=np.zeros(3)
     nf=len(Xm)
-
-    Nv=np.concatenate([n]+[-N[k]*n for k in range(nf)])
-    T=[np.concatenate([a[al]]+[-N[k]*a[al] for k in range(nf)])
-       for al in range(2)]
-    Na=[np.concatenate([z3]+[dN[k,al]*n for k in range(nf)])
-        for al in range(2)]
-
+    (Nv,Na,D)=nts3d_projection(kin)
     mi=np.linalg.inv(m)
-    Ai=np.linalg.inv(m-g*h)
-    D=[sum(Ai[al,be]*(T[be]+g*Na[be]) for be in range(2))
-       for al in range(2)]
 
     mh=mi@h
     hmh=h@mi@h
@@ -360,7 +382,8 @@ def keep_triangle(xs,Xf,faces,jj0,jj):
     return kin
 
 
-def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
+def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K,dt=None):
+    # dt: time increment for the frictional heat (None: steady state)
 
     if ndm!=3:
         raise SystemExit('Error: node-to-surface contact (3d) requires ndm=3')
@@ -396,6 +419,9 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
         contact.tforce=np.zeros((len(contact.slave_nodes),3))
         contact.hist_trial=[None]*len(contact.slave_nodes)
         contact.limiter=[]
+        contact.work_trial=np.zeros(len(contact.slave_nodes))
+    # contact surfaces in the first law of thermodynamics (None: insulated)
+    heat=getattr(contact,'heat',None)
 
     for ii,ns in enumerate(contact.slave_nodes):
         xs=x(ns)
@@ -446,6 +472,26 @@ def contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K):
                 contact.hist_trial[ii]=(jj,xi0_new)
                 if limit is not None:
                     contact.limiter.append((cdofs,)+limit)
+                # dissipated work of the increment
+                (D,dD)=nts3d_dissipation(xs,Xf[jj],xi0,eps,contact.eps_T,mu)
+                contact.work_trial[ii]=D
+            else:
+                (D,dD)=(0.0,np.zeros(len(cdofs)))
+
+            if heat is not None:
+                # temperature rows of fcont and K
+                rate=heat_rate_factor(heat,dt)
+                tdofs=[(node-1)*ndf+ndm for node in [ns]+list(faces[jj])]
+                dxi=np.array(nts3d_projection(kin)[2])
+                (fq,Ktu,Ktt)=heat_flow(kin[6],kin[7]@dxi,u[tdofs,0],rate*D,
+                    rate*dD,heat['beta'],
+                    heat['conductance']*heat['area'][ii])
+                fcont[tdofs]+=fq
+                nu=len(cdofs)
+                Kq=np.zeros((nu+len(tdofs),nu+len(tdofs)))
+                Kq[nu:,:nu]=Ktu
+                Kq[nu:,nu:]=Ktt
+                add_to_matrix(K,cdofs+tdofs,Kq)
 
     contact.gap=gap
     contact.segment=seg_active

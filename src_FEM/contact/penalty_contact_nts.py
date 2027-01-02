@@ -80,7 +80,7 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K,dt=None):
 
     if ndm==3:
         # 3d: node-to-surface contact with bilinear master faces
-        return contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K)
+        return contact_nts3d(ndm,ndf,nnp,X1,u,contact,fcont,K,dt)
     if ndm!=2:
         raise SystemExit('Error: node-to-segment contact only in 2d and 3d')
 

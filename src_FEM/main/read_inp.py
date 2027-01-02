@@ -184,7 +184,7 @@
 #   *GAP CONDUCTANCE            h_c (heat flow per area and temperature
 #                               difference of the closed contact)
 #                               (both after *SURFACE INTERACTION, not for
-#                               3d contact between deformable bodies)
+#                               TYPE=SURFACE TO SURFACE)
 #   *CONTACT PAIR, PENALTY=eps [, INTERACTION=name]
 #                               (without INTERACTION or *FRICTION:
 #                                frictionless)
@@ -1769,10 +1769,9 @@ def read_contact(filename,model,node_id,ndm):
             if not check_thermal(filename,model):
                 b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE need a '
                         'thermomechanical model (*CONDUCTIVITY)',l)
-            if ndm!=2 and cp[2] in ['nts','mortar']:
+            if cp[2]=='mortar':
                 b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE are not '
-                        'implemented for 3d contact between deformable '
-                        'bodies',l)
+                        'implemented for TYPE=SURFACE TO SURFACE',l)
             if friction['heat']['eta']>0.0 and friction['mu']==0.0:
                 b.error('*GAP HEAT GENERATION needs *FRICTION',l)
             area=slave_areas(model,node_id,cp[1])

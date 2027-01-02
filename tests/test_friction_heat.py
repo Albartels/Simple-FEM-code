@@ -6,7 +6,7 @@
 #   - consistent tangent, conservation of the heat in the interface
 #   - sliding block: one-dimensional analytical solution, energy balance, also
 #     together with the plastic dissipation of the elements
-#   - rigid surfaces (2d, 3d)
+#   - rigid surfaces (2d, 3d), 3d node-to-surface contact
 #   - heat transfer: thermal resistances in series
 #   - input errors
 # run with:  python -m pytest tests
@@ -27,14 +27,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from FEM import fem
 from src_FEM.contact import friction
+from src_FEM.contact import penalty_contact_nts3d as nts3d
 from src_FEM.contact.friction import STICK, SLIP
 from src_FEM.contact.penalty_contact_nts import contact_nts
 from src_FEM.contact.penalty_contact_rigid import contact_rigid
 from src_FEM.element.ansatz_function import gaussintegrationdata, \
     shape_function
 from src_FEM.main.get_input import input_contact
-from src_FEM.main.read_inp import read_inp, InputError
-from src_FEM.main.structured_mesh import block_2d
+from src_FEM.main.read_inp import read_inp, InputError, ELEMENT_FACES
+from src_FEM.main.structured_mesh import block_2d, block_3d, tet_mesh
 from test_friction import block_model
 
 
@@ -388,3 +389,98 @@ def test_rigid_surface_needs_temperature(tmp_path):
     fn.write_text(rigid_block(2, '*GAP CONDUCTANCE\n5.\n'))
     with pytest.raises(InputError, match='parameter TEMPERATURE'):
         read_inp(str(fn))
+
+
+# ----------------------------------------------------------------------------
+# 3d contact between deformable bodies
+# ----------------------------------------------------------------------------
+QUAD = np.array([[0., 0., 0.], [1., 0.1, 0.], [1.1, 1., 0.1], [0., 1., 0.]])
+
+
+@pytest.mark.parametrize('nf', [3, 4])
+@pytest.mark.parametrize('slip,state', [(0.15, SLIP), (1e-4, STICK)])
+@pytest.mark.parametrize('h', [0., 40.])
+def test_consistent_tangent_3d(monkeypatch, nf, slip, state, h):
+    monkeypatch.setattr(nts3d, 'TANGENT', 'consistent')
+    X = np.vstack([QUAD[:nf], [0., 0., 0.]])
+    n = nf+1
+    con = input_contact(3, n, [1e3, [n], 'nts', [list(range(1, n))]],
+                        {'mu': 0.3, 'penalty': 800.,
+                         'heat': {'eta': 0.9, 'beta': 0.3,
+                                  'conductance': h, 'area': [0.7]}})
+    xi0 = np.array([0.3, 0.3]) if nf == 3 else np.array([-0.2, 0.1])
+    con.hist = [(0, xi0)]
+    N0, _ = nts3d.shape_function(2, nf, xi0)
+    kin = nts3d.nts3d_kinematics(N0@X[:nf], X[:nf])
+    t = kin[3][0]/np.linalg.norm(kin[3][0])
+    X[nf] = N0@X[:nf]+slip*t-0.03*kin[2]
+    u = np.zeros((4*n, 2))
+    u[3::4, 0] = [30., 50., 20., 10., 90.][5-n:]
+
+    def call(u):
+        f, K = np.zeros(4*n), np.zeros((4*n, 4*n))
+        contact_nts(3, 4, n, X, u, con, f, K, 0.1)
+        return f, K
+
+    f, K = call(u)
+    assert con.state[0] == state
+    D = con.work_trial[0]
+    assert (D > 0.) == (state == SLIP)
+    assert f[3::4].sum() == pytest.approx(0.9*D/0.1)
+    check_tangent(lambda d: call(u+d)[0], 4*n, 4, K)
+
+
+def sliding_block_3d(contact, alpha=1.2e-5, steady=False, uz=-2e-3, ux=0.3,
+                     etype='C3D8', bc=''):
+    # small block on a larger one, non-matching meshes: pressed by uz, moved
+    # by ux, both blocks E = 1000 (no slave node on an edge between two master
+    # faces: it can jump between them in every iteration)
+    X1, c1, _ = block_3d(0., 2., 0., 1., 0., 1., 3, 2, 1)
+    X2, c2, _ = block_3d(.3, 1.3, .07, .83, 1., 2., 2, 2, 1,
+                         node_offset=len(X1))
+    X, conn = np.vstack([X1, X2]), np.vstack([c1, c2])
+    nlow = len(c1)
+    (low, top, bot) = ('S2', 'S2', 'S1')
+    if etype != 'C3D8':
+        X, conn = tet_mesh(X, conn, int(etype[3:]))
+        nlow *= 6
+    sets = ['LOW']*nlow+['UP']*(len(conn)-nlow)
+    text = gen.mesh_lines(X, conn, etype, None, sets)
+    text += gen.nset('BOT', gen.nodes_at(X, 2, 0.))
+    text += gen.nset('TOP', gen.nodes_at(X, 2, 2.))
+    for name, part, z in [('M', range(nlow), 1.),
+                          ('S', range(nlow, len(conn)), 1.)]:
+        text += '*SURFACE, NAME=%s\n' % name
+        for e in part:
+            for face, loc in ELEMENT_FACES[etype].items():
+                if np.allclose(X[conn[e][list(loc)]-1, 2], z):
+                    text += '%i, %s\n' % (e+1, face)
+    text += ('*MATERIAL, NAME=A\n*ELASTIC\n1000., 0.3\n*CONDUCTIVITY\n5.\n'
+             '*EXPANSION\n%g\n*DENSITY\n7.85e-9\n*SPECIFIC HEAT\n4.6e8\n'
+             '*SOLID SECTION, ELSET=LOW, MATERIAL=A, FORMULATION=VOIGT\n'
+             '*SOLID SECTION, ELSET=UP, MATERIAL=A, FORMULATION=VOIGT\n'
+             % alpha)
+    step = '*COUPLED TEMPERATURE-DISPLACEMENT'+(', STEADY STATE' if steady
+                                                else '')
+    return text+contact+(
+        '*INITIAL CONDITIONS, TYPE=TEMPERATURE\nALL, 20.\n'
+        '*BOUNDARY\nBOT, 1, 3\nTOP, 1, 2\n%s'
+        '*STEP\n%s\n1., 1.\n*SOLVER CONTROLS\n20, 1e-7\n'
+        '*BOUNDARY\nTOP, 3, 3, %g\n*END STEP\n'
+        '*STEP, EXTRAPOLATION=LINEAR\n%s\n0.2, 1.\n*BOUNDARY\n'
+        'TOP, 1, 1, %g\n*END STEP\n' % (bc, step, uz, step, ux))
+
+
+CONTACT_3D = ('*SURFACE INTERACTION, NAME=I\n*FRICTION\n0.3\n%s'
+              '*CONTACT PAIR, PENALTY=%g, INTERACTION=I, TYPE=%s\nS, M\n')
+
+
+@pytest.mark.parametrize('etype', ['C3D8', 'C3D4', 'C3D10'])
+def test_energy_balance_3d_node_to_surface(tmp_path, etype):
+    res = run(tmp_path, sliding_block_3d(CONTACT_3D % (
+        '*GAP HEAT GENERATION\n0.9, 0.3\n*GAP CONDUCTANCE\n20.\n', 1e4,
+        'NODE TO SURFACE'), etype=etype))
+    work = res['contacts'][0].friction_work.sum()
+    assert work > 0.01
+    assert sum(res['contacts'][0].heat['area']) == pytest.approx(0.76)
+    assert stored_heat(res) == pytest.approx(0.9*work, rel=1e-5)
