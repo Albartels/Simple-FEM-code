@@ -151,6 +151,26 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
         for iel in range(nel):
             axial_data.InsertNextValue(elements[iel].statVar[10]
                 if elements[iel].mat.Element_type in [3,4,5] else 0.0)
+    # equivalent plastic strain (mean value of the element, zero for elements
+    # without plasticity), only written if *PLASTIC is used
+    plastic=any(elements[iel].mat.Element_type in [7,8,11,12]
+                for iel in range(nel))
+    if plastic:
+        plastic_data=vtk.vtkDoubleArray()
+        plastic_data.SetName('Eq_Plastic_Strain')
+        plastic_data.SetNumberOfComponents(1)
+        for iel in range(nel):
+            plastic_data.InsertNextValue(elements[iel].statVar[10]
+                if elements[iel].mat.Element_type in [7,8,11,12] else 0.0)
+    # plastic work per volume (thermoplasticity)
+    work=any(elements[iel].mat.Element_type in [11,12] for iel in range(nel))
+    if work:
+        work_data=vtk.vtkDoubleArray()
+        work_data.SetName('Plastic_Work')
+        work_data.SetNumberOfComponents(1)
+        for iel in range(nel):
+            work_data.InsertNextValue(elements[iel].statVar[14]
+                if elements[iel].mat.Element_type in [11,12] else 0.0)
     # force vector of the springs (zero for all other elements), only written
     # if springs are used
     springs=any(elements[iel].mat.Element_type in [4,5] for iel in range(nel))
@@ -203,6 +223,10 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
     unstructuredGrid.GetCellData().AddArray(stress_data)
     if axial:
         unstructuredGrid.GetCellData().AddArray(axial_data)
+    if plastic:
+        unstructuredGrid.GetCellData().AddArray(plastic_data)
+    if work:
+        unstructuredGrid.GetCellData().AddArray(work_data)
     if springs:
         unstructuredGrid.GetCellData().AddArray(spring_data)
 

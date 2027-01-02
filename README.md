@@ -1,12 +1,12 @@
 # Simple-FEM-code
 
 ### A simple Finite Element Code for testing material routines and material models
-The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory, optionally coupled with heat conduction (thermomechanics).
+The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on Hookian material behavior and J2 plasticity with multilinear isotropic hardening in small strain theory, optionally coupled with heat conduction (thermomechanics, thermoplasticity with plastic dissipation).
 
 The theory and code documentation (continuum mechanics with contact, finite element discretization and assembly, positions in the code) is given in [`docs/documentation.md`](docs/documentation.md) (Markdown, with links to the code) and [`docs/documentation.pdf`](docs/documentation.pdf) (PDF). The LaTeX source is `docs/documentation.tex` with one file per chapter in `docs/sections/`; build it with `cd docs && pdflatex documentation.tex && pdflatex documentation.tex`.
 
 ### Restrictions of the Finite Element Code
-Although its generalized program setup, the material behavior is restricted to small strain theory and Hookian material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface and surface-to-surface (mortar) contact between deformable bodies in 3D (see below). 
+Although its generalized program setup, the material behavior is restricted to small strain theory with Hookian or elasto-plastic (J2) material behavior. Contact mechanics is included in a simple form: penalty contact (frictionless or with Coulomb friction) with a rigid body or between two deformable bodies in 2D, and frictionless node-to-surface and surface-to-surface (mortar) contact between deformable bodies in 3D (see below). 
 
 ### Running the code
 The following Finite Element code is written in Python. For execution of the program the standard modules numpy and scipy (sparse matrices, sparse direct solver) and the visualization toolkit vtk are required. The boundary value problem is read from an input file:
@@ -103,7 +103,9 @@ Supported keywords:
 | `*ELSET, ELSET=name [, GENERATE]` | elements / element sets, or start, end, increment |
 | `*MATERIAL, NAME=name` | |
 | `*ELASTIC` | E [, nu] |
+| `*PLASTIC` | sigma, eps_p (one line per point): multilinear isotropic hardening, J2 plasticity (together with `*ELASTIC`), see [`docs/plasticity.md`](docs/plasticity.md) |
 | `*CONDUCTIVITY`, `*EXPANSION`, `*DENSITY`, `*SPECIFIC HEAT` | one value each: thermomechanical model with the temperature as additional dof, see [`docs/thermomechanics.md`](docs/thermomechanics.md) |
+| `*PLASTIC` with a third column (temperature), `*INELASTIC HEAT FRACTION` | thermoplasticity: temperature dependent hardening, Taylor-Quinney coefficient, see [`docs/thermoplasticity.md`](docs/thermoplasticity.md) |
 | `*PHYSICAL CONSTANTS, ABSOLUTE ZERO=theta_Z` | activates the thermoelastic coupling (Gough-Joule effect) in the first law of thermodynamics |
 | `*INITIAL CONDITIONS, TYPE=TEMPERATURE` | node/nset, temperature (default 0) |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
@@ -150,8 +152,13 @@ In the folder `examples` the following boundary value problems are provided:
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
 | `beam_tet10_3d.inp` | as `beam_3d.inp`, but with 10-node tetrahedra (`C3D10`), comparison with beam theory, `C3D8` and `C3D4` in the file header |
+| `plasticity_uniaxial_3d.inp` | bar with multilinear hardening: tension, unloading, reloading (analytical solution in the file header) |
+| `plasticity_cylinder_2d.inp` | thick-walled cylinder under internal pressure, ideal plasticity, comparison with the solution of Hill |
 | `thermo_bar_3d.inp` | clamped bar, one end is heated suddenly: transient heat conduction and thermal stress, then steady state (analytical solution in the file header) |
 | `thermo_bimetal_3d.inp` | bimetal strip (steel/aluminium, `C3D10`), heated at the clamped end, comparison with the solution of Timoshenko |
+| `thermoplastic_bar_3d.inp` | adiabatic tension with plastic dissipation and thermal softening (reference solution in the file header) |
+| `necking_adiabatic_3d.inp` | localization in a tension bar due to adiabatic heating (run time about 2 minutes) |
+| `necking_conduction_3d.inp` | same bar, slow loading with heat conduction: the deformation stays distributed (about 1 minute) |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
@@ -178,8 +185,14 @@ In the folder `examples` the following boundary value problems are provided:
 
 Own boundary value problems can be defined in the same way.
 
+### Plasticity
+`*PLASTIC` after `*ELASTIC` activates J2 plasticity with multilinear isotropic hardening (small strains, consistent tangent, history variables at the Gauss points) for `CPE4`, `C3D8`, `C3D4` and `C3D10`, in tensor notation and with `FORMULATION=VOIGT`. `CPE4` and `C3D8` use the B-bar method, otherwise they lock for the isochoric plastic flow. The equivalent plastic strain is written to the .vtu file (`Eq_Plastic_Strain`). Equations, history variables and verification: [`docs/plasticity.md`](docs/plasticity.md).
+
 ### Thermomechanics
 If the materials have `*CONDUCTIVITY`, the temperature is an additional dof of every node (`ndf=ndm+1`, input number 11 as in Abaqus). Displacements and temperature are solved together (monolithic, consistent nonsymmetric tangent): thermal expansion in Hooke's law and heat conduction from the first law of thermodynamics, transient or steady state. Available for `CPE4`, `C3D8`, `C3D4` and `C3D10`, in tensor notation and with `FORMULATION=VOIGT`. `Temperature` and `Heat_Flux` are written to the .vtu file. Equations, units, notes and verification: [`docs/thermomechanics.md`](docs/thermomechanics.md).
+
+### Thermoplasticity
+`*PLASTIC` together with `*CONDUCTIVITY`: the yield stress can depend on the temperature and the plastic dissipation, scaled with the Taylor-Quinney coefficient (`*INELASTIC HEAT FRACTION`), is a heat source in the first law of thermodynamics. Monolithic with consistent tangent, in tensor notation and with `FORMULATION=VOIGT`. Equations, verification, limits of the necking examples and a check for frictional heat: [`docs/thermoplasticity.md`](docs/thermoplasticity.md).
 
 ### Tetrahedra
 `C3D4` (linear, 1 Gauss point) and `C3D10` (quadratic, 4 Gauss points) use the same element routines as `C3D8`, also with `FORMULATION=VOIGT`. The node order is the one of Abaqus (`C3D10`: mid-side nodes 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4). Notes:

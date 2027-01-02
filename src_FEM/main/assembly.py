@@ -24,12 +24,23 @@ from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
 from src_FEM.element.element_linear_elastic_voigt import \
     element_linear_elastic_voigt
+from src_FEM.element.element_plastic import element_plastic
+from src_FEM.element.element_plastic_voigt import element_plastic_voigt
 from src_FEM.element.element_thermoelastic import element_thermoelastic
 from src_FEM.element.element_thermoelastic_voigt import \
     element_thermoelastic_voigt
+from src_FEM.element.element_thermoplastic import element_thermoplastic
+from src_FEM.element.element_thermoplastic_voigt import \
+    element_thermoplastic_voigt
 from src_FEM.element.element_truss import element_truss
 from src_FEM.element.element_spring import element_spring
 from src_FEM.element.element_spring_groove import element_spring_groove
+
+# thermomechanical elements: 9, 10: thermoelasticity, 11, 12:
+# thermoplasticity (first number: tensor notation, second: Voigt notation)
+THERMO_ELEMENTS={9:element_thermoelastic,10:element_thermoelastic_voigt,
+                 11:element_thermoplastic,12:element_thermoplastic_voigt}
+
 
 def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                  fvol,fdyn,fint,K,dt=None):
@@ -97,11 +108,25 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                     elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
 
-        elif elements[e].mat.Element_type in [9,10]:
+        elif elements[e].mat.Element_type==7:
             
-            # thermoelasticity, type 9: tensor notation, 10: Voigt notation
-            routine=element_thermoelastic if elements[e].mat.Element_type==9 \
-                else element_thermoelastic_voigt
+            # J2 plasticity with multilinear hardening, tensor notation
+            [fvole,fdyne,finte,Ke]=element_plastic(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type==8:
+            
+            # same element as type 7, but in Voigt notation
+            [fvole,fdyne,finte,Ke]=element_plastic_voigt(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0)
+        elif elements[e].mat.Element_type in THERMO_ELEMENTS:
+            
+            # thermomechanical elements
+            routine=THERMO_ELEMENTS[elements[e].mat.Element_type]
             un=u[np.array(elements[e].edof).reshape(ndf,nen),1]
             [fvole,fdyne,finte,Ke]=routine(
                     e,ndm,ndf,nen,nqp,nst,

@@ -23,6 +23,7 @@
 #   python FEM.py examples/truss_3d.inp              # 3d truss (T3D2)
 #   python FEM.py examples/reinforced_block_3d.inp   # T3D2 + C3D8
 #   python FEM.py examples/ball_springs_3d.inp       # balls as springs
+#   python FEM.py examples/plasticity_cylinder_2d.inp  # J2 plasticity
 #   python FEM.py examples/thermo_bimetal_3d.inp     # thermomechanics
 #   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
@@ -391,9 +392,13 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                                   name_of_dof)
                 except SystemExit as err:
                     # with contact the system can be singular for a wrong
-                    # active set (e.g. contact not yet closed): cutback,
-                    # otherwise it is an error of the model
-                    if len(contacts)==0 or solveParam.direct:
+                    # active set (e.g. contact not yet closed), with
+                    # plasticity at a limit load: cutback, otherwise it is
+                    # an error of the model
+                    plastic=any(el.mat.Element_type in [7,8,11,12]
+                                for el in elements)
+                    if (len(contacts)==0 and not plastic) or \
+                            solveParam.direct:
                         raise
                     failed=str(err)
                     break

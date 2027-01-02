@@ -44,6 +44,18 @@
 #   *ELSET, ELSET=name [, GENERATE]     elements / el. sets or start,end,inc
 #   *MATERIAL, NAME=name
 #   *ELASTIC                    E [, nu]
+#   *PLASTIC [, HARDENING=ISOTROPIC]
+#                               sigma, eps_p [, theta]  (one line per point)
+#                               J2 plasticity with multilinear isotropic
+#                               hardening (together with *ELASTIC): yield
+#                               stress and equivalent plastic strain, the
+#                               first point has eps_p=0; linear between the
+#                               points, constant behind the last one
+#                               theta: temperature of the curve, one block of
+#                               lines per temperature (thermoplasticity)
+#   *INELASTIC HEAT FRACTION    eta (default 0.9): Taylor-Quinney coefficient,
+#                               part of the plastic work converted to heat
+#                               (without this keyword: no heat)
 #   *HERTZ                      delta_0, k [, n]        (no Abaqus keyword)
 #                               force law of a spring (T3D2), e.g. a ball:
 #                               F = k (delta+delta_0)^n, compression only
@@ -224,6 +236,8 @@ from src_FEM.main.pretension import split_section, TOL
 from src_FEM.main.help_functions import facet_area_vector, local_dof, \
     TEMPERATURE
 from src_FEM.contact.penalty_contact_nts3d import linear_triangles
+from src_FEM.element.element_plastic import NHEAD, NHIST
+from src_FEM.element.element_thermoplastic import NHEAD_TP
 from src_FEM.element.element_thermoelastic import NST_THERMO
 
 
@@ -248,6 +262,12 @@ GROOVE_TYPE=5
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
 VOIGT_TYPE=6
 
+# Element_type of continuum elements with *PLASTIC (tensor, Voigt notation)
+PLASTIC_TYPE=7
+PLASTIC_VOIGT_TYPE=8
+# *PLASTIC and *CONDUCTIVITY (thermoplasticity)
+THERMOPLASTIC_TYPE=11
+THERMOPLASTIC_VOIGT_TYPE=12
 # Element_type of the thermomechanical continuum elements (*CONDUCTIVITY),
 # tensor and Voigt notation
 THERMO_TYPE=9
@@ -564,6 +584,21 @@ def read_model(blocks):
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
 
+        elif kw=='PLASTIC':
+            if current_material is None:
+                b.error('*PLASTIC outside of *MATERIAL')
+            model.materials[current_material]['PLASTIC']=read_plastic(b)
+
+        elif kw=='INELASTIC HEAT FRACTION':
+            if current_material is None:
+                b.error('*INELASTIC HEAT FRACTION outside of *MATERIAL')
+            eta=0.9
+            if len(b.data)>0:
+                d,l=first_data(b)
+                eta=to_float(b,d[0],l)
+            if eta<0.0 or eta>1.0:
+                b.error('the fraction has to be between 0 and 1')
+            model.materials[current_material]['HEAT FRACTION']=eta
         elif kw in ['CONDUCTIVITY','EXPANSION','DENSITY','SPECIFIC HEAT']:
             if current_material is None:
                 b.error('*%s outside of *MATERIAL' %kw)
@@ -996,6 +1031,48 @@ def read_model(blocks):
     return model
 
 
+def read_plastic(block):
+    # table of the multilinear hardening: lines sigma, eps_p [, theta]
+    # returns a list [(theta, curve),..] with one curve per temperature,
+    # curve: array [2 x n]: eps_p, sigma (see hardening_curve.py)
+    for p in block.params:
+        if p!='HARDENING' or \
+                (block.params[p] or '').upper()!='ISOTROPIC':
+            block.error('parameter %s not supported (supported: '
+                        'HARDENING=ISOTROPIC)' %p)
+    ncol=len(first_data(block)[0])
+    curves=[]
+    for d,l in block.data:
+        if len(d)!=ncol or ncol not in [2,3]:
+            block.error('*PLASTIC needs: yield stress, equivalent plastic '
+                        'strain [, temperature] (the same number of values '
+                        'in all lines)',l)
+        vals=[to_float(block,v,l) for v in d]
+        (sig,epsp)=vals[0:2]
+        theta=vals[2] if ncol==3 else 0.0
+        if len(curves)==0 or theta!=curves[-1][0]:
+            if len(curves)>0 and theta<curves[-1][0]:
+                block.error('the temperatures have to increase, one block of '
+                            'lines per temperature',l)
+            curves.append((theta,[]))
+        points=curves[-1][1]
+        if sig<=0.0:
+            block.error('the yield stress has to be positive',l)
+        if len(points)==0 and epsp!=0.0:
+            block.error('the equivalent plastic strain of the first point '
+                        'has to be 0',l)
+        if len(points)>0:
+            if epsp<=points[-1][0]:
+                block.error('the equivalent plastic strain has to increase '
+                            'from point to point',l)
+            if sig<points[-1][1]:
+                block.error('the yield stress must not decrease with the '
+                            'plastic strain (softening is not supported: '
+                            'mesh dependent results)',l)
+        points.append([epsp,sig])
+    return [(theta,np.array(points).T) for (theta,points) in curves]
+
+
 def read_amplitude_param(model,block,st):
     # amplitude referenced in *BOUNDARY/*CLOAD/*DLOAD of a step (st) or of
     # the model data (st=model, counts for the first step)
@@ -1114,6 +1191,11 @@ def read_inp(filename):
         if 'E' in mat and 'HERTZ' in mat:
             b.error('material %s: only one of *ELASTIC and *HERTZ is '
                     'possible' %matname)
+        if 'HEAT FRACTION' in mat and 'PLASTIC' not in mat:
+            b.error('material %s: *INELASTIC HEAT FRACTION needs *PLASTIC'
+                    %matname)
+        if 'PLASTIC' in mat and 'E' not in mat:
+            b.error('material %s: *PLASTIC needs *ELASTIC' %matname)
         entry={}    # Element_type -->> number of the material entry
         for e in model.elsets[elset]:
             if material_number[el_id[e]-1]!=0:
@@ -1132,14 +1214,32 @@ def read_inp(filename):
                             'C3D8, C3D4 and C3D10 elements, element %i is %s'
                             %(e,etype))
                 formulation=VOIGT_TYPE
-            if thermal:
+            if thermal and formulation not in [1,VOIGT_TYPE]:
+                b.error('thermomechanical models: only CPE4, C3D8, C3D4 and '
+                        'C3D10 elements are possible, element %i is %s'
+                        %(e,etype))
+            if 'PLASTIC' in mat:
                 if formulation not in [1,VOIGT_TYPE]:
-                    b.error('thermomechanical models: only CPE4, C3D8, C3D4 '
-                            'and C3D10 elements are possible, element %i is '
-                            '%s' %(e,etype))
-                formulation=THERMO_TYPE if formulation==1 \
-                    else THERMO_VOIGT_TYPE
+                    b.error('material %s: *PLASTIC is only possible for '
+                            'CPE4, C3D8, C3D4 and C3D10 elements, element '
+                            '%i is %s' %(matname,e,etype))
+                if not thermal and len(mat['PLASTIC'])>1:
+                    b.error('material %s: temperature dependent *PLASTIC '
+                            'needs *CONDUCTIVITY (thermomechanical model)'
+                            %matname)
+                # history variables at the Gauss points
+                nst[el_id[e]-1]=(NHEAD_TP if thermal else NHEAD) \
+                    +NHIST*nqp[el_id[e]-1]
+            elif thermal:
                 nst[el_id[e]-1]=NST_THERMO
+            if thermal or 'PLASTIC' in mat:
+                # (tensor, Voigt notation)
+                types={(False,True):(PLASTIC_TYPE,PLASTIC_VOIGT_TYPE),
+                       (True,False):(THERMO_TYPE,THERMO_VOIGT_TYPE),
+                       (True,True):(THERMOPLASTIC_TYPE,
+                                    THERMOPLASTIC_VOIGT_TYPE)}
+                formulation=types[thermal,'PLASTIC' in mat][
+                    0 if formulation==1 else 1]
             if formulation not in entry:
                 if formulation in [SPRING_TYPE,GROOVE_TYPE]:
                     parameter=mat['HERTZ']
@@ -1154,6 +1254,12 @@ def read_inp(filename):
                     parameter=[mat['E'],mat['nu']]
                     if thermal:
                         parameter.append(thermal_parameter(model,mat))
+                    if 'PLASTIC' in mat:
+                        # thermoplasticity: curves of all temperatures and
+                        # Taylor-Quinney coefficient
+                        parameter+=[mat['PLASTIC'],
+                                    mat.get('HEAT FRACTION',0.0)] \
+                            if thermal else [mat['PLASTIC'][0][1]]
                 material.append([m+1,formulation]+parameter)
                 entry[formulation]=len(material)
             material_number[el_id[e]-1]=entry[formulation]
@@ -1247,9 +1353,11 @@ def check_thermal(filename,model):
           if matname in model.materials]
     if not any('CONDUCTIVITY' in mat for (mat,b,matname) in used):
         for (mat,b,matname) in used:
-            if 'EXPANSION' in mat:
-                b.error('material %s: *EXPANSION needs *CONDUCTIVITY '
-                        '(thermomechanical model)' %matname)
+            for (key,kw) in [('EXPANSION','EXPANSION'),
+                             ('HEAT FRACTION','INELASTIC HEAT FRACTION')]:
+                if key in mat:
+                    b.error('material %s: *%s needs *CONDUCTIVITY '
+                            '(thermomechanical model)' %(matname,kw))
         for st in model.steps:
             if st.thermal:
                 st.block.error('*COUPLED TEMPERATURE-DISPLACEMENT needs '
