@@ -66,7 +66,9 @@ with the Lamé constants from Young's modulus $E$ and Poisson's ratio $\nu$
   \mu=\frac{E}{2(1+\nu)},\qquad \lambda=\frac{E\nu}{(1+\nu)(1-2\nu)}.
 \end{equation}
 For the truss (T1D2), $\sigma=E\varepsilon$ with the cross section area $A$
-from \code{*SOLID SECTION}.
+from \code{*SOLID SECTION}. The extension by thermal expansion and heat
+conduction (temperature as additional dof) is described in
+\pos{docs/thermomechanics.md}.
 
 \subsection{Contact mechanics}\label{sec:contact}
 

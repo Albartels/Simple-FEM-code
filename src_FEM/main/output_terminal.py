@@ -16,8 +16,12 @@ def output_terminal(ndm,ndf,nnp,X1,u,forces):
         text='  Node'
         for ii in range(ndm):
             text+='      %1i Coord' %(ii+1)
-        for ii in range(ndf):
+        for ii in range(ndm):
             text+='      %1i %s' %(ii+1,quantity)
+        # thermomechanical models: temperature, heat flow
+        if ndf>ndm:
+            text+='  %11s' %('Temperature' if quantity=='Displ' else
+                             'Heat flow')
         return text
 
     def table(title,quantity,values):

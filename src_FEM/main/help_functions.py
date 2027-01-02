@@ -15,6 +15,22 @@ def scale_factor(loadcurve, time):
     return float(np.interp(time,loadcurve[0],loadcurve[1]))
 
 
+# number of the temperature dof in the input file (as in Abaqus)
+TEMPERATURE=11
+
+
+def local_dof(dof,ndm,ndf):
+    # dof number of the input file (Abaqus numbering) -->> position of the dof
+    # at a node (starting at 0): displacements 1..ndm, temperature 11 (only
+    # thermomechanical models, ndf=ndm+1)
+    # None: no regular dof, e.g. the rotations of the reference nodes
+    if 1<=dof<=ndm:
+        return dof-1
+    if dof==TEMPERATURE and ndf==ndm+1:
+        return ndm
+    return None
+
+
 def facet_area_vector(X):
     # area vector (area times unit normal) of a 3d element face, direction:
     # right-hand rule for the node order

@@ -7,6 +7,10 @@
 # K: dense numpy matrix [nall x nall] or SparseAssembler (sparse_matrix.py),
 # in the latter case the element matrices are collected as triplets.
 #
+# Thermomechanical elements (temperature as additional dof) also need the dofs
+# of the last converged increment u[:,1], the initial temperature of their
+# nodes (elements[e].theta_I) and the time increment dt (None: steady state).
+#
 # coded by abartels
 ###############################################################################
 
@@ -20,12 +24,15 @@ from src_FEM.element.element_linear_elastic import  *
 from src_FEM.element.element_linear_elastic_1d import  *
 from src_FEM.element.element_linear_elastic_voigt import \
     element_linear_elastic_voigt
+from src_FEM.element.element_thermoelastic import element_thermoelastic
+from src_FEM.element.element_thermoelastic_voigt import \
+    element_thermoelastic_voigt
 from src_FEM.element.element_truss import element_truss
 from src_FEM.element.element_spring import element_spring
 from src_FEM.element.element_spring_groove import element_spring_groove
 
 def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
-                 fvol,fdyn,fint,K):
+                 fvol,fdyn,fint,K,dt=None):
     
     # b_vec: body force vector of every element [nel x ndm]
     # loop over all elements
@@ -89,6 +96,18 @@ def assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
                     e,ndm,ndf,nen,nqp,nst,
                     elements[e].mat,b_vec[e],elements[e].Xe,
                     ue,elements[e].statVar,elements[e].statVar0)
+
+        elif elements[e].mat.Element_type in [9,10]:
+            
+            # thermoelasticity, type 9: tensor notation, 10: Voigt notation
+            routine=element_thermoelastic if elements[e].mat.Element_type==9 \
+                else element_thermoelastic_voigt
+            un=u[np.array(elements[e].edof).reshape(ndf,nen),1]
+            [fvole,fdyne,finte,Ke]=routine(
+                    e,ndm,ndf,nen,nqp,nst,
+                    elements[e].mat,b_vec[e],elements[e].Xe,
+                    ue,elements[e].statVar,elements[e].statVar0,
+                    un,elements[e].theta_I,dt)
 
         else:
             sys.exit('Error: element type %s not defined - check input!'

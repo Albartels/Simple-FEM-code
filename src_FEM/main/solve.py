@@ -154,7 +154,8 @@ def check_and_solve(KFF,rsdF,dofs,name):
     return duF
 
 
-def solve(ndf,nnp,iter1,numfreeDofs,freeDofs,tol,rsd,K,u,tie=None):
+def solve(ndf,nnp,iter1,numfreeDofs,freeDofs,tol,rsd,K,u,tie=None,name=None):
+    # name: function global dof index -->> name of the dof (error messages)
 
     if tie is not None:
         return solve_tie(tol,rsd,K,u,tie)
@@ -178,8 +179,9 @@ def solve(ndf,nnp,iter1,numfreeDofs,freeDofs,tol,rsd,K,u,tie=None):
             KFF=K[np.ix_(freeDofs,freeDofs)]
 
         # solve system of equations
-        duF=check_and_solve(KFF,rsdF,freeDofs,
-            lambda d:'node %i, dof %i' %(d//ndf+1,d%ndf+1))
+        if name is None:
+            name=lambda d:'node %i, dof %i' %(d//ndf+1,d%ndf+1)
+        duF=check_and_solve(KFF,rsdF,freeDofs,name)
 
         # update displacemnet vector
         u[freeDofs,0]+=duF

@@ -101,6 +101,14 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
             fsur_data.InsertNextTuple3(fsur[ndf*inp],fsur[ndf*inp+1],fsur[ndf*inp+2])
             freac_data.InsertNextTuple3(freac[ndf*inp],freac[ndf*inp+1],freac[ndf*inp+2])
             fcont_data.InsertNextTuple3(fcont[ndf*inp],fcont[ndf*inp+1],fcont[ndf*inp+2])
+    # temperature (only thermomechanical models, dof ndm+1)
+    thermal=ndf>ndm
+    if thermal:
+        temp_data=vtk.vtkDoubleArray()
+        temp_data.SetName('Temperature')
+        temp_data.SetNumberOfComponents(1)
+        for inp in range(nnp):
+            temp_data.InsertNextValue(u[ndf*inp+ndm,0])
     ### end point data
     
     
@@ -156,6 +164,13 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
                 spring_data.InsertNextTuple3(f[0],f[1],f[2])
             else:
                 spring_data.InsertNextTuple3(0.0,0.0,0.0)
+    # heat flux vector (mean value of the element)
+    if thermal:
+        flux_data=vtk.vtkDoubleArray()
+        flux_data.SetName('Heat_Flux')
+        flux_data.SetNumberOfComponents(3)
+        for iel in range(nel):
+            flux_data.InsertNextTuple3(*elements[iel].statVar[11:14])
     ### end cell data
     
     
@@ -165,6 +180,9 @@ def output_vtk(io_file_name,ndm,ndf,nel,nnp,step,time,
                                 unstructuredGrid)
     unstructuredGrid.GetFieldData().AddArray(ttime)
     unstructuredGrid.GetPointData().AddArray(u_data)
+    if thermal:
+        unstructuredGrid.GetPointData().AddArray(temp_data)
+        unstructuredGrid.GetCellData().AddArray(flux_data)
     unstructuredGrid.GetPointData().AddArray(fsur_data)
     unstructuredGrid.GetPointData().AddArray(fvol_data)
     unstructuredGrid.GetPointData().AddArray(fdyn_data)

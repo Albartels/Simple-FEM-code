@@ -180,7 +180,8 @@ def pretension_constraints(pretensions,ndf):
             for jj in range(ndf):
                 mdofs=[(b-1)*ndf+jj]
                 coeffs=[1.0]
-                if abs(p['normal'][jj])>1.0e-14:
+                # (the temperature dof jj=ndm is continuous)
+                if jj<len(p['normal']) and abs(p['normal'][jj])>1.0e-14:
                     mdofs.append(pretension_dof(p,ndf))
                     coeffs.append(p['normal'][jj])
                 constraints.append([(a-1)*ndf+jj,mdofs,coeffs,

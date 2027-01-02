@@ -23,6 +23,7 @@
 #   python FEM.py examples/truss_3d.inp              # 3d truss (T3D2)
 #   python FEM.py examples/reinforced_block_3d.inp   # T3D2 + C3D8
 #   python FEM.py examples/ball_springs_3d.inp       # balls as springs
+#   python FEM.py examples/thermo_bimetal_3d.inp     # thermomechanics
 #   python FEM.py examples/contact_truss_1d.inp      # truss vs. rigid wall
 #   python FEM.py examples/contact_block_2d.inp      # moving rigid plane
 #   python FEM.py examples/contact_indenter_2d.inp   # rigid half circle
@@ -63,7 +64,7 @@ import numpy as np
 # self defined routines and modules
 from src_FEM.main.read_inp import read_inp
 from src_FEM.main.get_input import input_data, input_contact
-from src_FEM.main.help_functions import scale_factor
+from src_FEM.main.help_functions import scale_factor, local_dof
 from src_FEM.main.assembly import assembly
 from src_FEM.main.sparse_matrix import SparseAssembler
 from src_FEM.main.solve import solve, configure_solver
@@ -124,6 +125,17 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
         solveparameter,rotdofs)
     nall=numallDofs
 
+    # initial temperature (thermomechanical models: ndf=ndm+1, the temperature
+    # is the last dof of every node)
+    theta_I=steps[0]['theta_I']
+    thermal=theta_I is not None
+    if thermal:
+        for el in elements:
+            el.theta_I=theta_I[np.array(el.cn)-1]
+
+    def name_of_dof(d):
+        return dof_name(d,ndf,nnp,rotdofs,ndm)
+
     # all constraints (ties, couplings, pre-tension sections):
     # transformation u = T u_I  (None: no constraints)
     # lockedDofs: adjustments of tightened bolts, which are fixed at their
@@ -132,7 +144,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
     def transformation(drltDofs,lockedDofs):
         tie=tie_transformation(constraints,ndf,nnp,drltDofs+lockedDofs,nall)
         if tie is not None:
-            tie.dof_name=lambda d: dof_name(d,ndf,nnp,rotdofs)
+            tie.dof_name=name_of_dof
         return tie
     lockedDofs=[]
     tie=transformation(list(drltDofs),lockedDofs)
@@ -147,6 +159,9 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
         contact.fcont=np.zeros(nall)
         contacts.append(contact)
     friction=any(c.mu>0.0 for c in contacts)
+    if thermal and len(contacts)>0:
+        print('Note: no heat flow between the contact surfaces and no '
+              'frictional heat\n')
 
     os.makedirs(output_dir,exist_ok=True)
     io_file_name=os.path.join(output_dir,io_file_name)
@@ -160,9 +175,12 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
 
     # displacement vector: [:,0] current, [:,1] last converged increment
     u=np.zeros((nall,2))
+    if thermal:
+        u[ndm:nnp*ndf:ndf,:]=theta_I[:,None]
 
     def gdof(node,dof):
-        return (node-1)*ndf+dof-1 if dof<=ndf else rotdofs[(node,dof)]
+        ld=local_dof(dof,ndm,ndf)
+        return (node-1)*ndf+ld if ld is not None else rotdofs[(node,dof)]
 
     def ramp(v0,v1,f):
         # value between the beginning (v0) and the end (v1) of the step
@@ -333,7 +351,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                 #  sparse_matrix.py)
                 K=SparseAssembler(nall)
                 assembly(ndm,ndf,nnp,nel,elements,b_vec,u,
-                         fvol,fdyn,fint,K)
+                         fvol,fdyn,fint,K,
+                         None if stp['steady'] else dt_inc)
 
                 # penalty contact: contact forces and stiffness
                 # (every pair adds its forces and stiffness, the forces of
@@ -368,7 +387,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
 
                 try:
                     [rsn,u]=solve(ndf,nnp,iter1,numfreeDofs,freeDofs,
-                                  solveParam.tol,rsd,K,u,tie)
+                                  solveParam.tol,rsd,K,u,tie,
+                                  name_of_dof)
                 except SystemExit as err:
                     # with contact the system can be singular for a wrong
                     # active set (e.g. contact not yet closed): cutback,
@@ -531,7 +551,7 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
     print('Total computation Time: %12.8fs' %(time.time()-start_time))
 
     if return_all:
-        return {'u':u[:,0],'X1':X1,'ndf':ndf,'nnp':nnp,'rotdofs':rotdofs,
+        return {'u':u[:,0],'X1':X1,'ndf':ndf,'ndm':ndm,'nnp':nnp,'rotdofs':rotdofs,
                 'freac':freac,'fsur':fsur,'fconstraint':ftie,
                 'elements':elements,'couplings':couplings,'ties':ties,
                 'constraints':tie,'contacts':contacts,'fcont':fcont,

@@ -53,6 +53,17 @@
 #                               two grooves, the contact angle follows the
 #                               displacements. Second data line: axis point
 #                               (x, y, z), axis direction (x, y, z), lead
+#   Thermomechanical models (temperature as additional dof, number 11 as in
+#   Abaqus), active if the materials have *CONDUCTIVITY:
+#   *CONDUCTIVITY               k        (isotropic heat conduction)
+#   *EXPANSION                  alpha    (thermal expansion, optional)
+#   *DENSITY                    rho      (both only for transient steps)
+#   *SPECIFIC HEAT              c        (per mass)
+#   *PHYSICAL CONSTANTS, ABSOLUTE ZERO=theta_Z
+#                               activates the thermoelastic coupling in the
+#                               first law of thermodynamics
+#   *INITIAL CONDITIONS, TYPE=TEMPERATURE
+#                               node|nset, temperature (default 0)
 #   *SOLID SECTION, ELSET=name, MATERIAL=name [, FORMULATION=TENSOR|VOIGT]
 #                               optional data line: cross section area
 #                               (required for truss elements T1D2, T3D2,
@@ -80,6 +91,10 @@
 #                               i.e. only after a cutback)
 #                               DIRECT: fixed time increments dt, stop with
 #                               an error without convergence
+#   *COUPLED TEMPERATURE-DISPLACEMENT [, STEADY STATE] [, DIRECT]
+#                               as *STATIC, for thermomechanical models: the
+#                               time is the physical time of the heat
+#                               conduction (STEADY STATE: no heat capacity)
 #   *SOLVER CONTROLS            maxiter, tol            (no Abaqus keyword)
 #                               (also for the following steps)
 #   *BOUNDARY [, AMPLITUDE=name] [, OP=MOD|NEW]
@@ -89,6 +104,9 @@
 #                               (translation of a rigid surface)
 #   *CLOAD [, AMPLITUDE=name] [, OP=MOD|NEW]
 #                               node|nset, dof, value
+#                               (temperature: dof 11)
+#   *CFLUX [, AMPLITUDE=name] [, OP=MOD|NEW]
+#                               node|nset, 11, heat flow into the node
 #   *DLOAD [, AMPLITUDE=name]   elset, BX|BY|BZ, value    (body force, only
 #                               in the model data or the first step)
 #   *END STEP
@@ -203,8 +221,10 @@ import numpy as np
 
 from src_FEM.main.coupling_constraint import rotation_dofs, valid_dofs
 from src_FEM.main.pretension import split_section, TOL
-from src_FEM.main.help_functions import facet_area_vector
+from src_FEM.main.help_functions import facet_area_vector, local_dof, \
+    TEMPERATURE
 from src_FEM.contact.penalty_contact_nts3d import linear_triangles
+from src_FEM.element.element_thermoelastic import NST_THERMO
 
 
 # element types: ndm, nen, nqp, nst, Element_type (see assembly.py)
@@ -227,6 +247,11 @@ GROOVE_TYPE=5
 
 # Element_type of continuum elements with *SOLID SECTION, FORMULATION=VOIGT
 VOIGT_TYPE=6
+
+# Element_type of the thermomechanical continuum elements (*CONDUCTIVITY),
+# tensor and Voigt notation
+THERMO_TYPE=9
+THERMO_VOIGT_TYPE=10
 
 # element faces (local node numbers starting at 0) for element surfaces
 ELEMENT_FACES={
@@ -383,6 +408,8 @@ class Model():
         self.ties=[]            # (name, slave, master, params, block, line)
         self.couplings=[]       # dict per *COUPLING (+ *KINEMATIC/...)
         self.pretensions=[]     # dict per *PRE-TENSION SECTION
+        self.temperature={}     # node label -->> initial temperature
+        self.absolute_zero=None # *PHYSICAL CONSTANTS, ABSOLUTE ZERO
 
 
 def node_list(model,block,entries,line):
@@ -435,6 +462,8 @@ class StepData():
         self.name=block.params.get('NAME') or 'Step-%i' %number
         self.maxstep=None
         self.static=None        # (dt, time period, dt_min, dt_max)
+        self.thermal=False      # *COUPLED TEMPERATURE-DISPLACEMENT
+        self.steady=False       # STEADY STATE
         self.direct=False       # *STATIC, DIRECT: fixed time increments
         self.maxiter=None       # None: as in the previous step
         self.tol=None
@@ -535,6 +564,40 @@ def read_model(blocks):
             model.materials[current_material]['nu']= \
                 to_float(b,d[1],l) if len(d)>1 else 0.0
 
+        elif kw in ['CONDUCTIVITY','EXPANSION','DENSITY','SPECIFIC HEAT']:
+            if current_material is None:
+                b.error('*%s outside of *MATERIAL' %kw)
+            for p in b.params:
+                b.error('parameter %s not supported (isotropic, constant '
+                        'value%s)' %(p,'; the thermal strain is zero at the '
+                        'initial temperature, see *INITIAL CONDITIONS'
+                        if p=='ZERO' else ''))
+            d,l=first_data(b)
+            if len(b.data)!=1 or len(d)!=1:
+                b.error('one data line with one value required (no '
+                        'temperature dependence)',l)
+            value=to_float(b,d[0],l)
+            if value<0.0 and kw!='EXPANSION':
+                b.error('the value has to be >= 0',l)
+            model.materials[current_material][kw]=value
+
+        elif kw=='PHYSICAL CONSTANTS':
+            for p in b.params:
+                if p!='ABSOLUTE ZERO':
+                    b.error('parameter %s not supported (supported: ABSOLUTE '
+                            'ZERO)' %p)
+            model.absolute_zero=to_float(b,require(b,'ABSOLUTE ZERO'),b.line)
+
+        elif kw=='INITIAL CONDITIONS':
+            if require(b,'TYPE').upper()!='TEMPERATURE':
+                b.error('only TYPE=TEMPERATURE is supported')
+            for d,l in b.data:
+                if len(d)!=2:
+                    b.error('*INITIAL CONDITIONS needs: node|nset, '
+                            'temperature',l)
+                for n in node_list(model,b,[d[0]],l):
+                    model.temperature[n]=to_float(b,d[1],l)
+
         elif kw=='HERTZ':
             if current_material is None:
                 b.error('*HERTZ outside of *MATERIAL')
@@ -601,18 +664,21 @@ def read_model(blocks):
             model.steps.append(st)
             model.current_step=st
 
-        elif kw=='STATIC':
+        elif kw in ['STATIC','COUPLED TEMPERATURE-DISPLACEMENT']:
             st=in_step(model,b)
             if st.static is not None:
-                b.error('only one *STATIC per step')
+                b.error('only one *STATIC or *COUPLED '
+                        'TEMPERATURE-DISPLACEMENT per step')
+            st.thermal=kw!='STATIC'
+            st.steady='STEADY STATE' in b.params
             for p in b.params:
-                if p!='DIRECT':
+                if p!='DIRECT' and not (st.thermal and p=='STEADY STATE'):
                     b.error('parameter %s not supported (supported: DIRECT '
                             '= fixed time increments without cutback)' %p)
             st.direct='DIRECT' in b.params
             d,l=first_data(b)
             if len(d)<2 or len(d)>4:
-                b.error('*STATIC needs: initial time increment, time period '
+                b.error('needs: initial time increment, time period '
                         '[, minimum time increment [, maximum time '
                         'increment]]',l)
             vals=[to_float(b,v,l) for v in d]
@@ -672,7 +738,7 @@ def read_model(blocks):
                     for dof in range(dof1,dof2+1):
                         st.boundary.append((n,dof,value,False))
 
-        elif kw=='CLOAD':
+        elif kw in ['CLOAD','CFLUX']:
             st=model.current_step if model.current_step is not None \
                 else model
             read_amplitude_param(model,b,st)
@@ -680,9 +746,12 @@ def read_model(blocks):
                 st.load_new=True
             for d,l in b.data:
                 if len(d)<3:
-                    b.error('*CLOAD needs: node|nset, dof, value',l)
+                    b.error('*%s needs: node|nset, dof, value' %kw,l)
                 labels=node_list(model,b,[d[0]],l)
                 dof=to_int(b,d[1],l)
+                if (dof==TEMPERATURE)!=(kw=='CFLUX'):
+                    b.error('dof %i is not possible (heat flow: *CFLUX with '
+                            'dof %i, forces: *CLOAD)' %(dof,TEMPERATURE),l)
                 value=to_float(b,d[2],l)
                 for n in labels:
                     st.cload.append((n,dof,value))
@@ -997,7 +1066,9 @@ def read_inp(filename):
                          '%s (%id)' %(t,ELEMENT_TYPES[t]['ndm'])
                          for t in etypes)))
     ndm=ndms.pop()
-    ndf=ndm
+    # thermomechanical models: the temperature is an additional dof
+    thermal=check_thermal(filename,model)
+    ndf=ndm+1 if thermal else ndm
     props=[ELEMENT_TYPES[model.elements[e][0]] for e in model.element_order]
     nen=[p['nen'] for p in props]
     nqp=[p['nqp'] for p in props]
@@ -1024,6 +1095,8 @@ def read_inp(filename):
     nel=len(model.element_order)
     connectivity=[[node_id[n] for n in model.elements[e][1]]
                   for e in model.element_order]
+
+    theta_I=read_temperature(model,pretensions,node_id) if thermal else None
 
     # materials: one material entry per section and element formulation
     # (a section can contain different element types)
@@ -1059,6 +1132,14 @@ def read_inp(filename):
                             'C3D8, C3D4 and C3D10 elements, element %i is %s'
                             %(e,etype))
                 formulation=VOIGT_TYPE
+            if thermal:
+                if formulation not in [1,VOIGT_TYPE]:
+                    b.error('thermomechanical models: only CPE4, C3D8, C3D4 '
+                            'and C3D10 elements are possible, element %i is '
+                            '%s' %(e,etype))
+                formulation=THERMO_TYPE if formulation==1 \
+                    else THERMO_VOIGT_TYPE
+                nst[el_id[e]-1]=NST_THERMO
             if formulation not in entry:
                 if formulation in [SPRING_TYPE,GROOVE_TYPE]:
                     parameter=mat['HERTZ']
@@ -1071,6 +1152,8 @@ def read_inp(filename):
                     parameter=[mat['E'],area]
                 else:
                     parameter=[mat['E'],mat['nu']]
+                    if thermal:
+                        parameter.append(thermal_parameter(model,mat))
                 material.append([m+1,formulation]+parameter)
                 entry[formulation]=len(material)
             material_number[el_id[e]-1]=entry[formulation]
@@ -1086,7 +1169,8 @@ def read_inp(filename):
     rotdofs,nrot=rotation_dofs(couplings,ndm,ndf,nnp)
 
     def dof_exists(n,dof):
-        return dof<=ndf or (node_id[n],dof) in rotdofs
+        return local_dof(dof,ndm,ndf) is not None or \
+            (node_id[n],dof) in rotdofs
 
     def no_dof(n,dof):
         return InputError('%s: dof %i of node %i does not exist (ndf=%i; '
@@ -1096,7 +1180,7 @@ def read_inp(filename):
     # pre-tension nodes: only dof 1 (adjustment) is used, the others are
     # fixed in all steps
     for p in pretensions:
-        for dof in range(2,ndf+1):
+        for dof in range(2,ndm+1):
             model.boundary.append((p['node'],dof,0.0,False))
         p['node']=node_id[p['node']]
         p['pairs']=[[node_id[na],node_id[nb]] for (na,nb) in p['pairs']]
@@ -1107,9 +1191,12 @@ def read_inp(filename):
         raise InputError('%s: *END STEP of step %s is missing'
                          %(filename,model.current_step.name))
     if len(model.steps)==0 or any(st.static is None for st in model.steps):
-        raise InputError('%s: *STEP with *STATIC (dt, total time) required'
+        raise InputError('%s: *STEP with *STATIC or *COUPLED TEMPERATURE-'
+                         'DISPLACEMENT (dt, total time) required'
                          %filename)
     steps=read_steps(filename,model,node_id,dof_exists,no_dof,ndm)
+    for st in steps:
+        st['theta_I']=theta_I
     st1=steps[0]
 
     # first step in the format of the single step version (the dofs of the
@@ -1150,6 +1237,65 @@ def read_inp(filename):
             drlt,drltLoad,neum,neumLoad,b_vec,loadcurve,
             solveparameter,contactparameter,ties,couplings,pretensions,
             steps)
+
+
+def check_thermal(filename,model):
+    # thermomechanical model: all materials of the sections have *CONDUCTIVITY
+    # returns True or False
+    used=[(model.materials[matname],b,matname)
+          for (elset,matname,area,b) in model.sections
+          if matname in model.materials]
+    if not any('CONDUCTIVITY' in mat for (mat,b,matname) in used):
+        for (mat,b,matname) in used:
+            if 'EXPANSION' in mat:
+                b.error('material %s: *EXPANSION needs *CONDUCTIVITY '
+                        '(thermomechanical model)' %matname)
+        for st in model.steps:
+            if st.thermal:
+                st.block.error('*COUPLED TEMPERATURE-DISPLACEMENT needs '
+                               'materials with *CONDUCTIVITY')
+        return False
+    for st in model.steps:
+        if st.static is not None and not st.thermal:
+            st.block.error('thermomechanical model (*CONDUCTIVITY): use '
+                           '*COUPLED TEMPERATURE-DISPLACEMENT [, STEADY '
+                           'STATE] instead of *STATIC')
+    transient=any(not st.steady for st in model.steps)
+    for (mat,b,matname) in used:
+        for kw in ['CONDUCTIVITY']+(['DENSITY','SPECIFIC HEAT']
+                                    if transient else []):
+            if kw not in mat:
+                b.error('material %s: *%s is missing (thermomechanical model%s'
+                        ')' %(matname,kw,', transient' if kw!='CONDUCTIVITY'
+                              else ''))
+    return True
+
+
+def thermal_parameter(model,mat):
+    # thermal parameters of a material, see thermal_expansion.py
+    return {'alpha':mat.get('EXPANSION',0.0),'k':mat['CONDUCTIVITY'],
+            'rho_c':mat.get('DENSITY',0.0)*mat.get('SPECIFIC HEAT',0.0),
+            'zero':model.absolute_zero}
+
+
+def read_temperature(model,pretensions,node_id):
+    # initial temperature of all nodes [nnp]
+    # new nodes of the pre-tension sections: as the original node
+    for p in pretensions:
+        for (na,nb) in p['pairs']:
+            if nb in model.temperature:
+                model.temperature[na]=model.temperature[nb]
+    theta_I=np.zeros(len(node_id))
+    for n,value in model.temperature.items():
+        theta_I[node_id[n]-1]=value
+    # nodes without element (reference nodes, pre-tension nodes) have no
+    # temperature: dof fixed
+    used={n for (etype,cn) in model.elements.values() for n in cn}
+    for n in model.node_order:
+        if n not in used:
+            theta_I[node_id[n]-1]=0.0
+            model.boundary.append((n,TEMPERATURE,0.0,False))
+    return theta_I
 
 
 def check_conforming(model):
@@ -1327,7 +1473,7 @@ def read_steps(filename,model,node_id,dof_exists,no_dof,ndm):
                       'dt':dt,'period':period,'dt_min':dt_min,
                       'dt_max':dt_max,'direct':st.direct,'maxiter':maxiter,
                       'tol':tol,'maxstep':maxstep,'curve':curve,
-                      'amplitude':amplitude})
+                      'amplitude':amplitude,'steady':st.steady})
     return steps
 
 

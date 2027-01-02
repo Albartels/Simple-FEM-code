@@ -1,7 +1,7 @@
 # Simple-FEM-code
 
 ### A simple Finite Element Code for testing material routines and material models
-The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory.
+The purpose of this Finite Element program is a have a simple Python-based enviroment for testing and demonstrating material models. The code is written in a generalized form such that even coupled problems like thermo-mechanics or magneto-mechanics can be included. However, also non-linearities in material evaluation laws can be included. This code is therefore not restricted to pure static problems. It can be extended also to dynamics or other field problems. In this version the FEM program accounts on simple Hookian material behavior in small strain theory, optionally coupled with heat conduction (thermomechanics).
 
 The theory and code documentation (continuum mechanics with contact, finite element discretization and assembly, positions in the code) is given in [`docs/documentation.md`](docs/documentation.md) (Markdown, with links to the code) and [`docs/documentation.pdf`](docs/documentation.pdf) (PDF). The LaTeX source is `docs/documentation.tex` with one file per chapter in `docs/sections/`; build it with `cd docs && pdflatex documentation.tex && pdflatex documentation.tex`.
 
@@ -103,15 +103,20 @@ Supported keywords:
 | `*ELSET, ELSET=name [, GENERATE]` | elements / element sets, or start, end, increment |
 | `*MATERIAL, NAME=name` | |
 | `*ELASTIC` | E [, nu] |
+| `*CONDUCTIVITY`, `*EXPANSION`, `*DENSITY`, `*SPECIFIC HEAT` | one value each: thermomechanical model with the temperature as additional dof, see [`docs/thermomechanics.md`](docs/thermomechanics.md) |
+| `*PHYSICAL CONSTANTS, ABSOLUTE ZERO=theta_Z` | activates the thermoelastic coupling (Gough-Joule effect) in the first law of thermodynamics |
+| `*INITIAL CONDITIONS, TYPE=TEMPERATURE` | node/nset, temperature (default 0) |
 | `*HERTZ` | delta_0, k [, n]: force law of a spring, only `T3D2` (not an Abaqus keyword, see below) |
 | `*HERTZ, TYPE=GROOVE` | second data line: axis point (3), axis direction (3), lead: ball between two circular grooves, the contact angle follows the displacements |
 | `*SOLID SECTION, ELSET=name, MATERIAL=name[, FORMULATION=TENSOR\|VOIGT]` | cross section area (only truss elements, not for `*HERTZ`). `FORMULATION` (not an Abaqus parameter, not for truss elements): element routine in tensor notation (default, for the development of material models) or the faster one in Voigt notation, same results |
 | `*AMPLITUDE, NAME=name` | t1, a1, t2, a2, ... (load curve) |
 | `*STEP [, INC=n] [, NAME=name]` | (n: maximum number of increments, default max(100, period/dt); when it is reached, the step ends) |
 | `*STATIC [, DIRECT]` | initial time increment, time period [, minimum time increment [, maximum time increment]] |
+| `*COUPLED TEMPERATURE-DISPLACEMENT [, STEADY STATE] [, DIRECT]` | as `*STATIC`, for thermomechanical models; the time is the physical time of the heat conduction |
 | `*SOLVER CONTROLS` | maximum number of iterations, tolerance (not an Abaqus keyword; also for the following steps) |
 | `*BOUNDARY [, AMPLITUDE=name] [, OP=MOD/NEW]` | node/nset, first dof [, last dof [, value]] or node/nset, ENCASTRE/PINNED |
 | `*CLOAD [, AMPLITUDE=name] [, OP=MOD/NEW]` | node/nset, dof, value |
+| `*CFLUX [, AMPLITUDE=name] [, OP=MOD/NEW]` | node/nset, 11, heat flow into the node (the temperature is dof 11, also in `*BOUNDARY`) |
 | `*DLOAD [, AMPLITUDE=name]` | element/elset, BX/BY/BZ, value (body force per volume, acts only on these elements; several loads are summed up; only model data or first step) |
 | `*END STEP` | |
 
@@ -145,6 +150,8 @@ In the folder `examples` the following boundary value problems are provided:
 | `L_shape_plane_strain.inp` | 2D plane strain example of a L-shape with 3 elements |
 | `beam_3d.inp` | 3D beam, clamped on one side, prescribed displacement at the other end |
 | `beam_tet10_3d.inp` | as `beam_3d.inp`, but with 10-node tetrahedra (`C3D10`), comparison with beam theory, `C3D8` and `C3D4` in the file header |
+| `thermo_bar_3d.inp` | clamped bar, one end is heated suddenly: transient heat conduction and thermal stress, then steady state (analytical solution in the file header) |
+| `thermo_bimetal_3d.inp` | bimetal strip (steel/aluminium, `C3D10`), heated at the clamped end, comparison with the solution of Timoshenko |
 | `contact_truss_1d.inp` | 1D truss pressed against a rigid wall (analytical solution in the file header) |
 | `contact_block_2d.inp` | 2D block pushed by a moving rigid plane |
 | `contact_indenter_2d.inp` | rigid half circle pressed into an elastic rectangular block |
@@ -170,6 +177,9 @@ In the folder `examples` the following boundary value problems are provided:
 | `bolt_pretension_3d.inp` | M10 bolt with two plates (quarter model): pretension, then operating load with locked bolt, mortar contact, comparison with VDI 2230 (run time several minutes) |
 
 Own boundary value problems can be defined in the same way.
+
+### Thermomechanics
+If the materials have `*CONDUCTIVITY`, the temperature is an additional dof of every node (`ndf=ndm+1`, input number 11 as in Abaqus). Displacements and temperature are solved together (monolithic, consistent nonsymmetric tangent): thermal expansion in Hooke's law and heat conduction from the first law of thermodynamics, transient or steady state. Available for `CPE4`, `C3D8`, `C3D4` and `C3D10`, in tensor notation and with `FORMULATION=VOIGT`. `Temperature` and `Heat_Flux` are written to the .vtu file. Equations, units, notes and verification: [`docs/thermomechanics.md`](docs/thermomechanics.md).
 
 ### Tetrahedra
 `C3D4` (linear, 1 Gauss point) and `C3D10` (quadratic, 4 Gauss points) use the same element routines as `C3D8`, also with `FORMULATION=VOIGT`. The node order is the one of Abaqus (`C3D10`: mid-side nodes 5=1-2, 6=2-3, 7=3-1, 8=1-4, 9=2-4, 10=3-4). Notes:

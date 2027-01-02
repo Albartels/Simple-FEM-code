@@ -8,6 +8,7 @@
 ###############################################################################
 
 from src_FEM.main.structs import *
+from src_FEM.main.help_functions import local_dof
 import sys
 import numpy as np
 
@@ -84,8 +85,9 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nqp,nnp,
     allDofs=list(range(numallDofs))
 
     def gdof(node,dof):
-        if dof<=ndf:
-            return (node-1)*ndf+dof-1
+        ld=local_dof(dof,ndm,ndf)
+        if ld is not None:
+            return (node-1)*ndf+ld
         if (node,dof) in rotdofs:
             return rotdofs[(node,dof)]
         sys.exit('Error: dof %i of node %i does not exist' %(dof,node))

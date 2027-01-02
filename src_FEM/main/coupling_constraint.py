@@ -60,7 +60,8 @@
 import numpy as np
 import sys
 
-from src_FEM.main.help_functions import facet_area_vector
+from src_FEM.main.help_functions import facet_area_vector, local_dof, \
+    TEMPERATURE
 
 
 # abaqus dof numbers of translations and rotations
@@ -103,18 +104,22 @@ def rotation_dofs(couplings, ndm, ndf, nnp):
     return rotdofs, len(rotdofs)
 
 
-def global_dof(node, dof, ndf, rotdofs):
+def global_dof(node, dof, ndm, ndf, rotdofs):
     # abaqus dof number of a node -->> global dof index
-    if dof <= ndf:
-        return (node-1)*ndf+dof-1
+    ld = local_dof(dof, ndm, ndf)
+    if ld is not None:
+        return (node-1)*ndf+ld
     if rotdofs is not None and (node, dof) in rotdofs:
         return rotdofs[(node, dof)]
     sys.exit('Error: dof %i of node %i does not exist' % (dof, node))
 
 
-def dof_name(gdof, ndf, nnp, rotdofs=None):
+def dof_name(gdof, ndf, nnp, rotdofs=None, ndm=None):
     # global dof index -->> readable name
     if gdof < ndf*nnp:
+        if ndm is not None and gdof % ndf == ndm:
+            return 'node %i, dof %i (temperature)' % (gdof//ndf+1,
+                                                      TEMPERATURE)
         return 'node %i, dof %i' % (gdof//ndf+1, gdof % ndf+1)
     if rotdofs:
         for (node, dof), g in rotdofs.items():
@@ -261,14 +266,14 @@ def kinematic(name, R, nodes, X, XR, tdofs, rdofs, ndm, ndf, rotdofs, info):
         r = X[ii]-XR
         B = -cross_matrix(r)               # theta x r = B theta
         for d in tdofs:
-            mdofs = [global_dof(R, d, ndf, rotdofs)]
+            mdofs = [global_dof(R, d, ndm, ndf, rotdofs)]
             coeffs = [1.0]
             for k in rdofs:
                 coeff = B[d-1, k-4]
                 if abs(coeff) > 1.0e-14:
-                    mdofs.append(global_dof(R, k, ndf, rotdofs))
+                    mdofs.append(global_dof(R, k, ndm, ndf, rotdofs))
                     coeffs.append(coeff)
-            constraints.append([global_dof(n, d, ndf, rotdofs), mdofs,
+            constraints.append([global_dof(n, d, ndm, ndf, rotdofs), mdofs,
                                 coeffs, dict(info, node=n, dof=d)])
     return constraints
 
@@ -313,9 +318,9 @@ def distributing(name, R, nodes, X, XR, w, tdofs, rdofs, ndm, ndf, rotdofs,
             Ci = w[ii]*np.identity(3)-cross_matrix(dX).dot(G[ii])
             for j in tdim:
                 if abs(Ci[d-1, j]) > 1.0e-14:
-                    mdofs.append(global_dof(n, j+1, ndf, rotdofs))
+                    mdofs.append(global_dof(n, j+1, ndm, ndf, rotdofs))
                     coeffs.append(Ci[d-1, j])
-        constraints.append([global_dof(R, d, ndf, rotdofs), mdofs, coeffs,
+        constraints.append([global_dof(R, d, ndm, ndf, rotdofs), mdofs, coeffs,
                             dict(info, node=R, dof=d)])
     # rotations: theta_R = sum_i G_i u_i
     for k in rdofs:
@@ -323,8 +328,8 @@ def distributing(name, R, nodes, X, XR, w, tdofs, rdofs, ndm, ndf, rotdofs,
         for ii, n in enumerate(nodes):
             for j in tdim:
                 if abs(G[ii][k-4, j]) > 1.0e-14:
-                    mdofs.append(global_dof(n, j+1, ndf, rotdofs))
+                    mdofs.append(global_dof(n, j+1, ndm, ndf, rotdofs))
                     coeffs.append(G[ii][k-4, j])
-        constraints.append([global_dof(R, k, ndf, rotdofs), mdofs, coeffs,
+        constraints.append([global_dof(R, k, ndm, ndf, rotdofs), mdofs, coeffs,
                             dict(info, node=R, dof=k)])
     return constraints
