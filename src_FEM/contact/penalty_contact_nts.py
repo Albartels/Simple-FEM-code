@@ -34,6 +34,8 @@
 # is already defined as negative internal force, and K = -d(rsd)/du.
 #
 # Optional Coulomb friction (contact.mu>0): see friction.py
+# Thermomechanical models (ndf=3, temperature as last dof): frictional heat and
+# heat transfer between the surfaces, see contact_heat.py
 #
 # coded by abartels
 ###############################################################################
@@ -42,6 +44,7 @@ import numpy as np
 
 from src_FEM.main.sparse_matrix import add_to_matrix
 
+from src_FEM.contact.contact_heat import frictional_dissipation, heat_element
 from src_FEM.contact.friction import nts_friction, OPEN, SLIP
 from src_FEM.contact.penalty_contact_nts3d import contact_nts3d
 
@@ -71,7 +74,8 @@ def nts_element(xs,x1,x2,eps):
     return (fc,Kc,xi,g)
 
 
-def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
+def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K,dt=None):
+    # dt: time increment for the frictional heat (None: steady state)
 
     if ndm==3:
         # 3d: node-to-surface contact with bilinear master faces
@@ -99,6 +103,10 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
         contact.tforce=np.zeros(len(contact.slave_nodes))
         contact.hist_trial=[None]*len(contact.slave_nodes)
         contact.limiter=[]
+        contact.work_trial=np.zeros(len(contact.slave_nodes))
+
+    # contact surfaces in the first law of thermodynamics (None: insulated)
+    heat=getattr(contact,'heat',None)
 
     for ii,ns in enumerate(contact.slave_nodes):
         xs=x(ns)
@@ -140,6 +148,25 @@ def contact_nts(ndm,ndf,nnp,X1,u,contact,fcont,K):
                 contact.hist_trial[ii]=(jj,xi0_new)
                 if limit is not None:
                     contact.limiter.append((cdofs,)+limit)
+                # dissipated work of the increment
+                (D,dD)=frictional_dissipation(xs,x(n1),x(n2),xi0,eps,
+                                              contact.eps_T,mu)
+                contact.work_trial[ii]=D
+            else:
+                (D,dD)=(0.0,np.zeros(6))
+
+            if heat is not None:
+                # temperature rows of fcont and K
+                rate=0.0 if dt is None else heat['eta']/dt
+                tdofs=[(node-1)*ndf+ndm for node in (ns,n1,n2)]
+                (fq,Ktu,Ktt)=heat_element(xs,x(n1),x(n2),u[tdofs,0],
+                    rate*D,rate*dD,heat['beta'],
+                    heat['conductance']*heat['area'][ii])
+                fcont[tdofs]+=fq
+                Kq=np.zeros((9,9))
+                Kq[6:,:6]=Ktu
+                Kq[6:,6:]=Ktt
+                add_to_matrix(K,cdofs+tdofs,Kq)
 
     contact.gap=gap
     contact.segment=seg_active

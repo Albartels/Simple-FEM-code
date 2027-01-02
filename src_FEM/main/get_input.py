@@ -149,7 +149,9 @@ def input_data(nmat,nel,nen,ndm,ndf,nst,nqp,nnp,
 # If no contact is defined (contactparameter=None), None is returned.
 #
 # friction: None (frictionless) or {'mu':mu,'penalty':eps_T} (Coulomb
-# friction, eps_T=None: eps_T=eps, see src_FEM/contact/friction.py)
+# friction, eps_T=None: eps_T=eps, see src_FEM/contact/friction.py),
+# optional 'heat':{'eta':..,'beta':..,'conductance':h_c,'area':[..]} (area per
+# slave node): heat of the contact surfaces, see src_FEM/contact/contact_heat.py
 ###############################################################################
 
 def input_contact(ndm,nnp,contactparameter,friction=None):
@@ -237,6 +239,10 @@ def input_contact(ndm,nnp,contactparameter,friction=None):
             sys.exit('Error: friction coefficient has to be >= 0')
         if contact.eps_T<=0.0:
             sys.exit('Error: tangential penalty has to be positive')
+    # thermomechanical models: frictional heat and heat transfer (None:
+    # insulated), accumulated dissipated work of the slave nodes
+    contact.heat=None if friction is None else friction.get('heat')
+    contact.friction_work=np.zeros(len(contact.slave_nodes))
     contact.hist=[None]*len(contact.slave_nodes)
     contact.hist_trial=[None]*len(contact.slave_nodes)
     contact.lambda_n=0.0

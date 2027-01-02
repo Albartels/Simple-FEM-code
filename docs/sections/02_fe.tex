@@ -195,6 +195,12 @@ in the code \code{fint[gdof] += finte} and \code{add\_to\_matrix(K,gdof,Ke)}.
 The contact elements are added to the same global quantities \code{fcont} and
 \code{K} after the element loop.
 
+In thermomechanical models this also holds for the temperature rows: heat
+conduction, heat capacity and plastic dissipation come from the element loop
+(\code{fint}, \code{fdyn}), frictional heat and heat transfer between the
+contact surfaces from the contact loop (\code{fcont}). They are added in the
+residual (Section~\ref{sec:newton}), see \pos{docs/heat_sources.md}.
+
 Rotational dofs of coupling reference nodes are appended at the \emph{end} of
 the global vector (index $\ge n_{df}n_{np}$), since the continuum elements have
 no rotations.
@@ -401,6 +407,15 @@ New anchor point: $\xi_0^{new}=\xi-t/(\epsilon_T l)$. If the node changes the
 segment, the material anchor point of the old segment is projected onto the
 new one. A new contact gets its anchor point at the position of the node at
 the beginning of the increment.
+
+The movement of the anchor point is the irreversible slip. The dissipated work
+of the node in the increment is
+\begin{equation}
+  D=\mu_f\,p\left(|g_T|-\frac{\mu_f\,p}{\epsilon_T}\right)\ge0
+  \quad\text{(slip)},\qquad D=0\quad\text{(stick)}.
+\end{equation}
+In thermomechanical models it heats the two surfaces, see
+\pos{docs/heat_sources.md}.
 
 \subsubsection{Rigid plane / rigid circle (2D, 3D)}
 

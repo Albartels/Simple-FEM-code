@@ -86,6 +86,10 @@ def output_contact(ndm,ndf,contact,fcont):
         text+='  State      |t_T|' if mortar else '  State      |F_T|'
     if mortar:
         text+='     Pressure'
+    heat=getattr(contact,'heat',None) is not None
+    if heat:
+        # heat flow into the slave node
+        text+='    Heat flow'
     print(text)
     for ii,node in enumerate(contact.slave_nodes):
         text='%6i  %+8.4E' %(node,contact.gap[ii])
@@ -96,7 +100,12 @@ def output_contact(ndm,ndf,contact,fcont):
                                     np.linalg.norm(contact.tforce[ii]))
         if mortar:
             text+='  %+8.4E' %contact.pressure[ii]
+        if heat:
+            text+='  %+8.4E' %fcont[(node-1)*ndf+ndm]
         print(text)
+    if friction and hasattr(contact,'work_trial'):
+        print('  dissipated work of the friction (total): %8.4E'
+              %contact.friction_work.sum())
     print('\n')
 
     return 0

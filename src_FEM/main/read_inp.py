@@ -171,6 +171,14 @@
 #   *FRICTION [, PENALTY=eps_T]         mu   (Coulomb friction coefficient,
 #                                       eps_T: tangential penalty, default:
 #                                       PENALTY of the contact pair)
+#   *GAP HEAT GENERATION        eta, beta   (thermomechanical models: part of
+#                               the frictional work converted to heat, default
+#                               1, part of the heat flowing into the slave
+#                               surface, default 0.5)
+#   *GAP CONDUCTANCE            h_c (heat flow per area and temperature
+#                               difference of the closed contact)
+#                               (both after *SURFACE INTERACTION, only 2d
+#                               contact between deformable bodies)
 #   *CONTACT PAIR, PENALTY=eps [, INTERACTION=name]
 #                               (without INTERACTION or *FRICTION:
 #                                frictionless)
@@ -888,7 +896,8 @@ def read_model(blocks):
             model.current_interaction=name
 
         elif kw=='FRICTION':
-            if previous_kw!='SURFACE INTERACTION':
+            if previous_kw not in ['SURFACE INTERACTION',
+                                   'GAP HEAT GENERATION','GAP CONDUCTANCE']:
                 b.error('*FRICTION has to follow directly a '
                         '*SURFACE INTERACTION')
             eps_T=None
@@ -912,8 +921,38 @@ def read_model(blocks):
             mu=to_float(b,d[0],l)
             if mu<0.0:
                 b.error('friction coefficient has to be >= 0',l)
-            model.interactions[model.current_interaction]={'mu':mu,
-                                                           'penalty':eps_T}
+            old=model.interactions[model.current_interaction] or {}
+            model.interactions[model.current_interaction]=dict(
+                old,mu=mu,penalty=eps_T)
+
+        elif kw in ['GAP HEAT GENERATION','GAP CONDUCTANCE']:
+            if previous_kw not in ['SURFACE INTERACTION','FRICTION',
+                                   'GAP HEAT GENERATION','GAP CONDUCTANCE']:
+                b.error('*%s has to follow a *SURFACE INTERACTION' %kw)
+            for p in b.params:
+                b.error('parameter %s not supported' %p)
+            if len(b.data)>1:
+                b.error('only one data line possible (no tables)')
+            d,l=b.data[0] if len(b.data)>0 else ([],b.line)
+            v=[to_float(b,x,l) for x in d if x!='']
+            inter=dict(model.interactions[model.current_interaction]
+                       or {'mu':0.0,'penalty':None})
+            heat=dict(inter.get('heat') or
+                      {'eta':0.0,'beta':0.5,'conductance':0.0})
+            if kw=='GAP CONDUCTANCE':
+                if len(v)!=1 or v[0]<0.0:
+                    b.error('one value h_c >= 0 required (dependence on '
+                            'clearance or pressure not supported)',l)
+                heat['conductance']=v[0]
+            else:
+                if len(v)>2:
+                    b.error('data line: eta, beta',l)
+                v=v+[1.0,0.5][len(v):]
+                if min(v)<0.0 or max(v)>1.0:
+                    b.error('eta and beta have to be between 0 and 1',l)
+                heat['eta'],heat['beta']=v
+            inter['heat']=heat
+            model.interactions[model.current_interaction]=inter
 
         elif kw=='TIE':
             name=require(b,'NAME')
@@ -1709,6 +1748,22 @@ def read_contact(filename,model,node_id,ndm):
             b.error('friction is only possible in 2d and 3d',l)
         cp=read_contact_pair(filename,model,node_id,ndm,penalty,slave,
                              master,b,l,ctype)
+        if friction is not None and friction.get('heat') is not None:
+            # frictional heat and heat transfer of the contact surfaces
+            if not check_thermal(filename,model):
+                b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE need a '
+                        'thermomechanical model (*CONDUCTIVITY)',l)
+            if ndm!=2 or cp[2]!='nts':
+                b.error('*GAP HEAT GENERATION and *GAP CONDUCTANCE are only '
+                        'implemented for 2d contact between deformable '
+                        'bodies',l)
+            if friction['heat']['eta']>0.0 and friction['mu']==0.0:
+                b.error('*GAP HEAT GENERATION needs *FRICTION',l)
+            area=slave_areas(model,node_id,cp[1])
+            if friction['heat']['conductance']>0.0 and min(area)==0.0:
+                b.error('*GAP CONDUCTANCE: slave nodes without an edge on '
+                        'the surface of the body',l)
+            friction=dict(friction,heat=dict(friction['heat'],area=area))
         contacts.append([slave,master,cp,friction])
 
     # a node which is slave in several pairs is allowed (e.g. a corner),
@@ -1737,6 +1792,25 @@ def read_contact(filename,model,node_id,ndm):
                       'contact is enforced twice and can lock'
                       %(sl1,ma1,sl2,ma2))
     return contacts
+
+
+def slave_areas(model,node_id,slave_nodes):
+    # 2d: area of every slave node (thickness 1), half of the adjacent edges on
+    # the surface of the body whose two nodes are slave nodes
+    edges={}
+    for (etype,cn) in model.elements.values():
+        if etype=='CPE4':
+            for ii in range(4):
+                edge=tuple(sorted((cn[ii],cn[(ii+1)%4])))
+                edges[edge]=edges.get(edge,0)+1
+    area=dict.fromkeys(slave_nodes,0.0)
+    for (n1,n2),count in edges.items():
+        if count==1 and node_id[n1] in area and node_id[n2] in area:
+            l=np.linalg.norm(np.subtract(model.nodes[n1][:2],
+                                         model.nodes[n2][:2]))
+            area[node_id[n1]]+=0.5*l
+            area[node_id[n2]]+=0.5*l
+    return [area[n] for n in slave_nodes]
 
 
 def oriented_faces(model,name,node_id):

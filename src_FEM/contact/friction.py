@@ -177,6 +177,9 @@ def friction_commit(contact, load_factor):
     # history of the next increment
     if getattr(contact, 'mu', 0.0) > 0.0 and hasattr(contact, 'hist_trial'):
         contact.hist = list(contact.hist_trial)
+        # dissipated work of the slave nodes (2d node-to-segment contact)
+        if hasattr(contact, 'work_trial'):
+            contact.friction_work = contact.friction_work+contact.work_trial
     contact.lambda_n = load_factor
     # rigid surface: translation of the converged increment
     if hasattr(contact, 'u_R'):

@@ -160,9 +160,10 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
         contact.fcont=np.zeros(nall)
         contacts.append(contact)
     friction=any(c.mu>0.0 for c in contacts)
-    if thermal and len(contacts)>0:
-        print('Note: no heat flow between the contact surfaces and no '
-              'frictional heat\n')
+    for contact in contacts:
+        if thermal and contact.heat is None:
+            print('Note: contact pair %s: no heat flow between the contact '
+                  'surfaces and no frictional heat\n' %contact.name)
 
     os.makedirs(output_dir,exist_ok=True)
     io_file_name=os.path.join(output_dir,io_file_name)
@@ -363,7 +364,8 @@ def fem(input_file,output_dir=OUTPUT_DIR,return_all=False,solver=None,
                 for contact in contacts:
                     contact.fcont=np.zeros(nall)
                     if contact.type=='nts':
-                        contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K)
+                        contact_nts(ndm,ndf,nnp,X1,u,contact,contact.fcont,K,
+                                    None if stp['steady'] else dt_inc)
                     elif contact.type=='mortar':
                         contact_mortar3d(ndm,ndf,nnp,X1,u,contact,
                                          contact.fcont,K)

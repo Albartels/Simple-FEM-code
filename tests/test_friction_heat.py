@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+###############################################################################
+# Tests of the contact surfaces in the first law of thermodynamics (2d node-to-
+# segment contact): frictional heat and heat transfer (gap conductance)
+#   - consistent tangent, conservation of the heat in the interface
+#   - sliding block: one-dimensional analytical solution, energy balance, also
+#     together with the plastic dissipation of the elements
+#   - heat transfer: thermal resistances in series
+#   - input errors
+# run with:  python -m pytest tests
+#
+# coded by abartels
+###############################################################################
+
+import importlib.util
+import os
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), '..')
+sys.path.insert(0, ROOT)
+
+from FEM import fem
+from src_FEM.contact import friction
+from src_FEM.contact.friction import STICK, SLIP
+from src_FEM.contact.penalty_contact_nts import contact_nts
+from src_FEM.element.ansatz_function import gaussintegrationdata, \
+    shape_function
+from src_FEM.main.get_input import input_contact
+from src_FEM.main.read_inp import read_inp, InputError
+from src_FEM.main.structured_mesh import block_2d
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(
+        name, os.path.join(ROOT, 'docs', name+'.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+gen = load('generate_friction_heat_example')
+RHOC = 7.85e-9*4.6e8
+SMALL = dict(nx=4, ny=4, nf=18, slide=3., dt=0.005)
+PLASTIC = ('*PLASTIC\n60., 0., 20.\n90., 0.1, 20.\n30., 0., 520.\n'
+           '45., 0.1, 520.\n*INELASTIC HEAT FRACTION\n0.8\n')
+
+
+def run(tmp_path, text):
+    fn = tmp_path/'model.inp'
+    fn.write_text(text)
+    return fem(str(fn), str(tmp_path/'out'), return_all=True)
+
+
+def dofs(res):
+    return res['u'][:3*res['nnp']].reshape(-1, 3)
+
+
+def stored_heat(res, theta_I=20.):
+    # int rho c (theta-theta_I) dV
+    w, q = gaussintegrationdata(2, 4, 4)
+    shp, dshp = shape_function(2, 4, q)
+    heat = 0.0
+    for el in res['elements']:
+        th = dofs(res)[np.array(el.cn)-1, 2]-theta_I
+        for g in range(4):
+            heat += RHOC*shp[g].dot(th)*w[g]*np.linalg.det(
+                np.array(el.Xe).dot(dshp[g]))
+    return heat
+
+
+# ----------------------------------------------------------------------------
+# contact element
+# ----------------------------------------------------------------------------
+@pytest.mark.parametrize('slip,state', [(0.3, SLIP), (-0.25, SLIP),
+                                        (1e-4, STICK)])
+@pytest.mark.parametrize('dt', [0.1, None])
+@pytest.mark.parametrize('h', [0., 40.])
+def test_consistent_tangent(monkeypatch, slip, state, dt, h):
+    # slave node 3 on the inclined segment 1-2, K = -d fcont/du
+    monkeypatch.setattr(friction, 'TANGENT', 'consistent')
+    X = np.array([[0., 0.], [2., 0.3], [1., 0.2]])
+    con = input_contact(2, 3, [1e3, [3], 'nts', [[1, 2]]],
+                        {'mu': 0.3, 'penalty': 800.,
+                         'heat': {'eta': 0.9, 'beta': 0.3,
+                                  'conductance': h, 'area': [0.7]}})
+    con.hist = [(0, 0.45)]
+    # master moves and rotates, slave node penetrates and slips
+    u = np.zeros((9, 2))
+    u[:, 0] = [0.02, -0.01, 30., 0.05, 0.03, 50., 0., 0., 90.]
+    a = np.array([2.03, 0.34])/np.hypot(2.03, 0.34)
+    x1 = X[0]+u[:2, 0]
+    l = np.hypot(2.03, 0.34)
+    u[6:8, 0] = x1+(0.45*l+slip)*a-0.05*np.array([a[1], -a[0]])-X[2]
+
+    def call(u):
+        f, K = np.zeros(9), np.zeros((9, 9))
+        contact_nts(2, 3, 3, X, u, con, f, K, dt)
+        return f, K
+
+    f, K = call(u)
+    assert con.state[0] == state
+    D = con.work_trial[0]
+    # D = mu p (|g_T| - mu p/eps_T), p = 1e3*0.05
+    expected = 15.*(abs(slip)-15./800) if state == SLIP else 0.
+    assert D == pytest.approx(expected, rel=1e-10)
+    # no heat is lost in the interface
+    assert f[2::3].sum() == pytest.approx(0. if dt is None else 0.9*D/dt)
+    num = np.zeros((9, 9))
+    for kk in range(9):
+        d = np.zeros((9, 2))
+        d[kk, 0] = 1e-3 if kk % 3 == 2 else 1e-7
+        num[:, kk] = -(call(u+d)[0]-call(u-d)[0])/(2*d[kk, 0])
+    it = np.arange(2, 9, 3)
+    iu = np.setdiff1d(np.arange(9), it)
+    for r in (iu, it):
+        for c in (iu, it):
+            b = num[np.ix_(r, c)]
+            assert np.allclose(K[np.ix_(r, c)], b,
+                               atol=1e-6*np.abs(b).max()+1e-9)
+    assert np.allclose(K[np.ix_(iu, it)], 0.)
+
+
+# ----------------------------------------------------------------------------
+# sliding block
+# ----------------------------------------------------------------------------
+def test_surface_temperature_analytical(tmp_path):
+    # mean temperature of the block surface, heat flux from F_N, mu and v
+    res = run(tmp_path, gen.sliding_block(nx=4, nf=18, slide=10., dt=0.005))
+    c = res['contacts'][0]
+    A = np.array(c.heat['area'])
+    assert A.sum() == pytest.approx(gen.W)
+    theta = dofs(res)[np.array(c.slave_nodes)-1, 2]
+    mean = A.dot(theta)/A.sum()
+    ref = gen.surface_temperature(t=10./gen.V)
+    assert mean-20. == pytest.approx(ref-20., rel=0.02)
+    # friction force * sliding distance
+    assert c.friction_work.sum() == pytest.approx(
+        gen.MU*gen.FN*10., rel=1e-3)
+
+
+@pytest.mark.parametrize('eta,beta,h', [(1., 0.5, None), (0.7, 1., None),
+                                        (1., 0.2, 20.)])
+def test_energy_balance(tmp_path, eta, beta, h):
+    res = run(tmp_path, gen.sliding_block(eta=eta, beta=beta, h=h, **SMALL))
+    work = res['contacts'][0].friction_work.sum()
+    assert work > 400.
+    assert stored_heat(res) == pytest.approx(eta*work, rel=1e-6)
+
+
+def test_friction_and_plastic_dissipation(tmp_path):
+    # both heat sources: volume (elements) and surface (contact); small
+    # sliding increments, because the predictor (sticking contact) must not
+    # give large plastic strains
+    text = gen.sliding_block(h=20., nx=4, ny=4, nf=18, slide=0.02,
+                             dt=2e-5).replace(
+        '*CONDUCTIVITY', PLASTIC+'*CONDUCTIVITY')
+    res = run(tmp_path, text)
+    work = res['contacts'][0].friction_work.sum()
+    plastic = sum(el.statVar[9]*el.statVar[14] for el in res['elements'])
+    assert plastic > 0.03 and work > 1.
+    assert stored_heat(res) == pytest.approx(work+0.8*plastic, rel=1e-6)
+
+
+def test_steady_state_has_no_frictional_heat(tmp_path):
+    text = gen.sliding_block(h=20., **SMALL).replace(
+        'TEMPERATURE-DISPLACEMENT', 'TEMPERATURE-DISPLACEMENT, STEADY STATE')
+    res = run(tmp_path, text.replace('BOTTOM, 1, 2\n',
+                                     'BOTTOM, 1, 2\nBOTTOM, 11, 11, 20.\n'))
+    assert res['contacts'][0].friction_work.sum() > 400.
+    assert np.allclose(dofs(res)[:-1, 2], 20.)
+
+
+def test_example_is_up_to_date():
+    fn = os.path.join(ROOT, 'examples', 'friction_heat_2d.inp')
+    assert open(fn).read() == gen.sliding_block()
+
+
+def test_output(tmp_path, capsys):
+    run(tmp_path, gen.sliding_block(nx=2, ny=2, nf=9, slide=0.5))
+    out = capsys.readouterr().out
+    assert 'Heat flow' in out and 'dissipated work of the friction' in out
+    assert 'no frictional heat' not in out
+
+
+# ----------------------------------------------------------------------------
+# heat transfer without friction
+# ----------------------------------------------------------------------------
+def two_blocks(interaction, uy, gap=0.):
+    X1, c1, n1 = block_2d(0., 3., 0., 2., 3, 2)
+    X2, c2, n2 = block_2d(0., 3., 2.+gap, 5.+gap, 3, 3, node_offset=len(X1))
+    X = np.vstack([X1, X2])
+    text = gen.mesh_lines(X, np.vstack([c1, c2]), 'CPE4', None,
+                          ['LOW']*len(c1)+['UP']*len(c2))
+    text += gen.nset('BOT', gen.nodes_at(X, 1, 0.))
+    text += gen.nset('TOP', gen.nodes_at(X, 1, 5.+gap))
+    text += ('*ELSET, ELSET=ME\n4, 5, 6\n*ELSET, ELSET=SE\n7, 8, 9\n'
+             '*SURFACE, NAME=M\nME, S3\n*SURFACE, NAME=S\nSE, S1\n'
+             '*MATERIAL, NAME=A\n*ELASTIC\n210000., 0.\n*CONDUCTIVITY\n50.\n'
+             '*MATERIAL, NAME=B\n*ELASTIC\n70000., 0.\n*CONDUCTIVITY\n200.\n'
+             '*SOLID SECTION, ELSET=LOW, MATERIAL=A\n'
+             '*SOLID SECTION, ELSET=UP, MATERIAL=B\n')
+    # all displacements are prescribed: pure heat conduction problem
+    text += gen.nset('NLOW', range(1, len(X1)+1))
+    text += gen.nset('NUP', range(len(X1)+1, len(X)+1))
+    return text+interaction+(
+        '*CONTACT PAIR, PENALTY=1e7, INTERACTION=I\nS, M\n'
+        '*STEP\n*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE\n1., 1.\n'
+        '*SOLVER CONTROLS\n20, 1e-6\n*BOUNDARY\nNLOW, 1, 2\nNUP, 1, 1\n'
+        'BOT, 11, 11, 0.\nNUP, 2, 2, %g\nTOP, 11, 11, 100.\n*END STEP\n' % uy)
+
+
+def test_gap_conductance(tmp_path):
+    # thermal resistances in series: L1/k1 + 1/h + L2/k2
+    h = 30.
+    res = run(tmp_path, two_blocks('*SURFACE INTERACTION, NAME=I\n'
+                                   '*GAP CONDUCTANCE\n%g\n' % h, -1e-3))
+    q = 100./(2./50.+1./h+3./200.)
+    u = dofs(res)
+    f = res['freac'].reshape(-1, 3)[:, 2]
+    assert f[:4].sum() == pytest.approx(-3.*q, rel=1e-6)
+    assert np.allclose(u[8:12, 2], q*2./50., rtol=1e-6)
+    assert np.allclose(u[12:16, 2], 100.-q*3./200., rtol=1e-6)
+
+
+def test_no_heat_transfer_through_an_open_gap(tmp_path):
+    res = run(tmp_path, two_blocks('*SURFACE INTERACTION, NAME=I\n'
+                                   '*GAP CONDUCTANCE\n30.\n', 0., gap=0.01))
+    u = dofs(res)
+    assert np.allclose(u[:12, 2], 0., atol=1e-8)
+    assert np.allclose(u[12:, 2], 100.)
+
+
+# ----------------------------------------------------------------------------
+# input
+# ----------------------------------------------------------------------------
+def test_defaults_and_order_of_the_keywords(tmp_path):
+    fn = tmp_path/'model.inp'
+    text = two_blocks('*SURFACE INTERACTION, NAME=I\n*GAP CONDUCTANCE\n5.\n'
+                      '*GAP HEAT GENERATION\n*FRICTION\n0.2\n', 0.)
+    fn.write_text(text)
+    (slave, master, cp, fric) = read_inp(str(fn))[21][0]
+    assert fric['mu'] == 0.2
+    assert fric['heat'] == {'eta': 1., 'beta': 0.5, 'conductance': 5.,
+                            'area': [0.5, 1., 1., 0.5]}
+
+
+@pytest.mark.parametrize('inter,message', [
+    ('*FRICTION\n0.2\n*GAP HEAT GENERATION\n1.2\n', 'between 0 and 1'),
+    ('*GAP HEAT GENERATION\n1.\n', 'needs \\*FRICTION'),
+    ('*GAP CONDUCTANCE\n-1.\n', 'h_c >= 0'),
+    ('*GAP CONDUCTANCE\n1., 0.\n2., 1.\n', 'only one data line'),
+])
+def test_input_errors(tmp_path, inter, message):
+    fn = tmp_path/'model.inp'
+    fn.write_text(two_blocks('*SURFACE INTERACTION, NAME=I\n'+inter, 0.))
+    with pytest.raises(InputError, match=message):
+        read_inp(str(fn))
+
+
+def test_needs_thermomechanical_model(tmp_path):
+    text = two_blocks('*SURFACE INTERACTION, NAME=I\n*GAP CONDUCTANCE\n5.\n',
+                      0.)
+    for a, b in [('*CONDUCTIVITY\n50.\n', ''), ('*CONDUCTIVITY\n200.\n', ''),
+                 ('*COUPLED TEMPERATURE-DISPLACEMENT, STEADY STATE',
+                  '*STATIC'), ('BOT, 11, 11, 0.\n', ''),
+                 ('TOP, 11, 11, 100.\n', '')]:
+        text = text.replace(a, b)
+    fn = tmp_path/'model.inp'
+    fn.write_text(text)
+    with pytest.raises(InputError, match='thermomechanical model'):
+        read_inp(str(fn))
+
+
+def test_rigid_surface_is_not_supported(tmp_path):
+    text = two_blocks('*SURFACE INTERACTION, NAME=I\n*GAP CONDUCTANCE\n5.\n',
+                      0.).replace('*SURFACE, NAME=M\nME, S3\n',
+                                  '*RIGID SURFACE, NAME=M, TYPE=PLANE\n'
+                                  '0., 2.\n0., 1.\n')
+    fn = tmp_path/'model.inp'
+    fn.write_text(text)
+    with pytest.raises(InputError, match='only implemented for 2d'):
+        read_inp(str(fn))

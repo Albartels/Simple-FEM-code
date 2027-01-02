@@ -155,41 +155,9 @@ deformation stays distributed.
 | Insulated bar with inhomogeneous deformation and conduction | stored heat = eta * plastic work (tolerance 1e-7) |
 | Newton iteration | quadratic convergence |
 
-## Frictional heat (check, not implemented)
+## Assembly and frictional heat
 
-Friction can be included in the first law in the same way as the plastic dissipation.
-The Coulomb law in `friction.py` is analogous to plasticity, the dissipation of a contact
-node in one increment is
-
-```math
-D_i=\mathbf t_i\cdot\Delta\mathbf g^{slip}_i\ge0
-```
-
-with the friction force $\mathbf t_i$ and the movement $\Delta\mathbf g^{slip}_i$ of the anchor
-point. Both are already available: the anchor point is a history variable.
-
-`check_friction_heat.py` evaluates $\sum D_i$ for `contact_press_slide_2d.inp` without
-changing the code and compares it with the energy balance
-(external work = elastic energy + penalty energy + dissipation):
-
-| Increments per step | external work | frictional dissipation | error of the balance |
-|---|---|---|---|
-| 10 | 3.15604 | 1.1371 | 0.00165 |
-| 20 | 3.15471 | 1.1369 | 0.00051 |
-| 40 | 3.15404 | 1.1367 | -0.00001 |
-
-The dissipation is consistent with the energy balance. A further run with 80 increments gave
-an error of -0.00007.
-
-An implementation needs:
-
-1. A heat source $\eta_f D_i/\Delta t$ at the temperature dofs, distributed to slave and
-   master surface (partition factor, e.g. 0.5 each, on the master with the shape functions).
-2. The tangents $\partial D_i/\partial\mathbf u$ in the contact stiffness. They follow from the
-   derivatives already used in the friction tangent. With a
-   constant coefficient of friction there is no dependence on the temperature.
-3. Useful in addition: heat transfer between the surfaces (contact conductance), because the
-   surfaces are insulated at present.
-
-It concerns all contact routines with friction (rigid body, 2D node-to-segment, 3D
-node-to-surface, 3D mortar) and is therefore not part of this version.
+The plastic dissipation is calculated at the Gauss points and assembled with the elements. The
+second heat source, the frictional work, arises on the contact surfaces and is assembled by
+the contact routine (2D node-to-segment contact). Equations, positions in the code and the
+assembly of both: [`heat_sources.md`](heat_sources.md).
